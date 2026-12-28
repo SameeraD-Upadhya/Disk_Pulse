@@ -2,10 +2,12 @@
 #include <commctrl.h>
 #include <stdlib.h>
 #include <strsafe.h>
+#include "collect/disk.h"
 #include "collect/process.h"
 #include "core/clock.h"
 #include "core/rates.h"
 #include "resource.h"
+#include "ui/disk_panel.h"
 #include "ui/process_list.h"
 #include "version.h"
 
@@ -21,6 +23,10 @@ static const UINT     REFRESH_INTERVAL_MS = 2000;
 typedef struct MainWindowState {
     ProcessList     processes;
     ProcessListView list_view;
+    HWND            process_label;
+    DiskCollector  *disk_collector;
+    DiskList        disks;
+    DiskPanel       disk_panel;
     MonoClock       clock;
     RateTable      *rates;
     UINT            dpi;
@@ -48,10 +54,12 @@ static void apply_dpi(MainWindowState *state, UINT dpi)
         dpi = USER_DEFAULT_SCREEN_DPI;
     }
     HFONT new_font = create_ui_font_for_dpi(dpi);
-    process_list_view_apply_dpi(
-        &state->list_view,
-        (new_font != NULL) ? new_font : state->ui_font,
-        dpi);
+    HFONT use_font = (new_font != NULL) ? new_font : state->ui_font;
+    process_list_view_apply_dpi(&state->list_view, use_font, dpi);
+    disk_panel_apply_dpi(&state->disk_panel, use_font, dpi);
+    if (use_font != NULL && state->process_label != NULL) {
+        SendMessageW(state->process_label, WM_SETFONT, (WPARAM)use_font, MAKELPARAM(TRUE, 0));
+    }
     if (new_font != NULL) {
         if (state->ui_font != NULL) {
             DeleteObject(state->ui_font);
@@ -61,17 +69,46 @@ static void apply_dpi(MainWindowState *state, UINT dpi)
     state->dpi = dpi;
 }
 
-static void refresh_processes(HWND hwnd, MainWindowState *state, BOOL show_errors)
+static void layout_main_window(MainWindowState *state, int width, int height)
 {
-    ProcessList fresh;
-    process_list_init(&fresh);
+    UINT dpi = (state->dpi != 0) ? state->dpi : USER_DEFAULT_SCREEN_DPI;
+    int disk_min_h = (int)scale_for_dpi(140, dpi);
+    int disk_h = (height * 28) / 100;
+    if (disk_h < disk_min_h) {
+        disk_h = disk_min_h;
+    }
+    if (disk_h > height / 2) {
+        disk_h = height / 2;
+    }
+
+    int label_h = (int)scale_for_dpi(22, dpi);
+    disk_panel_resize(&state->disk_panel, 0, 0, width, disk_h, dpi);
+
+    int proc_y = disk_h;
+    if (state->process_label != NULL) {
+        int lh = (proc_y + label_h <= height) ? label_h : (height - proc_y);
+        MoveWindow(state->process_label, 0, proc_y, width, (lh > 0) ? lh : 0, TRUE);
+        proc_y += (lh > 0) ? lh : 0;
+    }
+    process_list_view_resize(
+        &state->list_view,
+        0,
+        proc_y,
+        width,
+        (height > proc_y) ? (height - proc_y) : 0);
+}
+
+static void refresh_all(HWND hwnd, MainWindowState *state, BOOL show_errors)
+{
+    ProcessList fresh_procs;
+    process_list_init(&fresh_procs);
 
     DWORD err = ERROR_SUCCESS;
-    if (collect_processes(&fresh, &err)) {
-        rates_update(state->rates, fresh.rows, fresh.count);
+    if (collect_processes(&fresh_procs, &err)) {
+        rates_update(state->rates, fresh_procs.rows, fresh_procs.count);
         process_list_view_set_data(&state->list_view, NULL);
         process_list_destroy(&state->processes);
-        state->processes = fresh;
+        state->processes = fresh_procs;
         process_list_view_set_data(&state->list_view, &state->processes);
     } else if (show_errors) {
         WCHAR text[128];
@@ -81,6 +118,18 @@ static void refresh_processes(HWND hwnd, MainWindowState *state, BOOL show_error
             L"Unable to enumerate processes (error %lu).",
             (unsigned long)err);
         MessageBoxW(hwnd, text, WIDE(DISKPULSE_NAME), MB_OK | MB_ICONWARNING);
+    }
+
+    if (state->disk_collector != NULL) {
+        DiskList fresh_disks;
+        disk_list_init(&fresh_disks);
+        DWORD disk_err = ERROR_SUCCESS;
+        if (disk_collector_collect(state->disk_collector, &fresh_disks, &disk_err)) {
+            disk_panel_set_data(&state->disk_panel, NULL);
+            disk_list_destroy(&state->disks);
+            state->disks = fresh_disks;
+            disk_panel_set_data(&state->disk_panel, &state->disks);
+        }
     }
 }
 
@@ -113,6 +162,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return -1;
         }
         process_list_init(&state->processes);
+        disk_list_init(&state->disks);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)state);
 
         if (!clock_init(&state->clock)) {
@@ -122,6 +172,27 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (state->rates == NULL) {
             return -1;
         }
+
+        DWORD pdh_err = ERROR_SUCCESS;
+        state->disk_collector = disk_collector_create(&pdh_err);
+
+        if (!disk_panel_create(&state->disk_panel, hwnd, cs->hInstance, IDC_DISK_LABEL, IDC_DISK_LIST)) {
+            return -1;
+        }
+
+        state->process_label = CreateWindowExW(
+            0,
+            L"STATIC",
+            L"Process-accounted I/O (separate from physical-disk activity)",
+            WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE,
+            0,
+            0,
+            0,
+            0,
+            hwnd,
+            (HMENU)(INT_PTR)IDC_PROCESS_LABEL,
+            cs->hInstance,
+            NULL);
 
         if (!process_list_view_create(&state->list_view, hwnd, cs->hInstance, IDC_PROCESS_LIST)) {
             return -1;
@@ -133,12 +204,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         apply_dpi(state, dpi);
 
-        refresh_processes(hwnd, state, TRUE);
+        refresh_all(hwnd, state, TRUE);
         SetTimer(hwnd, IDT_REFRESH_TIMER, REFRESH_INTERVAL_MS, NULL);
 
         RECT rc = {0};
         GetClientRect(hwnd, &rc);
-        process_list_view_resize(&state->list_view, 0, 0, rc.right - rc.left, rc.bottom - rc.top);
+        layout_main_window(state, rc.right - rc.left, rc.bottom - rc.top);
         return 0;
     }
     case WM_GETMINMAXINFO: {
@@ -153,7 +224,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_SIZE:
         if (state != NULL) {
-            process_list_view_resize(&state->list_view, 0, 0, LOWORD(lp), HIWORD(lp));
+            layout_main_window(state, LOWORD(lp), HIWORD(lp));
         }
         return 0;
     case WM_DPICHANGED:
@@ -172,13 +243,17 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
     case WM_NOTIFY:
-        if (state != NULL && process_list_view_on_notify(&state->list_view, (const NMHDR *)lp)) {
-            return 0;
+        if (state != NULL) {
+            const NMHDR *nmhdr = (const NMHDR *)lp;
+            if (disk_panel_on_notify(&state->disk_panel, nmhdr) ||
+                process_list_view_on_notify(&state->list_view, nmhdr)) {
+                return 0;
+            }
         }
         return DefWindowProcW(hwnd, msg, wp, lp);
     case WM_TIMER:
         if (wp == IDT_REFRESH_TIMER && state != NULL) {
-            refresh_processes(hwnd, state, FALSE);
+            refresh_all(hwnd, state, FALSE);
             return 0;
         }
         return DefWindowProcW(hwnd, msg, wp, lp);
@@ -189,7 +264,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         case IDM_VIEW_REFRESH:
             if (state != NULL) {
-                refresh_processes(hwnd, state, TRUE);
+                refresh_all(hwnd, state, TRUE);
             }
             return 0;
         case IDM_HELP_ABOUT:
@@ -207,6 +282,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_NCDESTROY:
         if (state != NULL) {
+            disk_collector_destroy(state->disk_collector);
+            state->disk_collector = NULL;
+            disk_list_destroy(&state->disks);
             rates_destroy(state->rates);
             state->rates = NULL;
             process_list_destroy(&state->processes);
