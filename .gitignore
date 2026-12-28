@@ -1,0 +1,23 @@
+# Build output
+build/
+build-*/
+
+# IDE folders
+.vs/
+.vscode/
+
+# Binaries and intermediates
+*.exe
+*.dll
+*.o
+*.obj
+*.res
+*.a
+*.lib
+*.pdb
+*.ilk
+*.map
+*.exp
+
+# Local operating rules
+ponytail.md
