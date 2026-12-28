@@ -113,6 +113,18 @@ BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
             row.status = map_process_error(pe.th32ProcessID, open_err);
             row.error  = open_err;
         } else {
+            FILETIME ft_create = {0};
+            FILETIME ft_exit   = {0};
+            FILETIME ft_kernel = {0};
+            FILETIME ft_user   = {0};
+            if (GetProcessTimes(proc, &ft_create, &ft_exit, &ft_kernel, &ft_user)) {
+                row.id.creation_time = ((ULONGLONG)ft_create.dwHighDateTime << 32) |
+                                       (ULONGLONG)ft_create.dwLowDateTime;
+            } else {
+                DWORD times_err = GetLastError();
+                row.status = map_process_error(pe.th32ProcessID, times_err);
+                row.error  = times_err;
+            }
             handle_close(&proc);
         }
 
