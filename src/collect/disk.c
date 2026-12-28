@@ -1,5 +1,6 @@
 #include "collect/disk.h"
 
+#include <math.h>
 #include <pdh.h>
 #include <pdhmsg.h>
 #include <stdint.h>
@@ -9,11 +10,18 @@
 
 enum DiskCounterId {
     DISK_CTR_READ_BYTES = 0,
+    DISK_CTR_WRITE_BYTES,
     DISK_CTR_COUNT
 };
 
 static const WCHAR *const DISK_COUNTER_PATHS[DISK_CTR_COUNT] = {
-    L"\\PhysicalDisk(*)\\Disk Read Bytes/sec"
+    L"\\PhysicalDisk(*)\\Disk Read Bytes/sec",
+    L"\\PhysicalDisk(*)\\Disk Write Bytes/sec"
+};
+
+static const BOOL DISK_COUNTER_IS_RATE[DISK_CTR_COUNT] = {
+    TRUE,
+    TRUE
 };
 
 struct DiskCollector {
@@ -290,6 +298,34 @@ void disk_collector_reset(DiskCollector *collector)
     collector->primed = FALSE;
 }
 
+static DpMetric pdh_item_to_metric(const PDH_FMT_COUNTERVALUE_ITEM_W *item,
+                                   BOOL is_rate,
+                                   BOOL primed)
+{
+    if (is_rate && !primed) {
+        return metric_unavailable(DP_STATUS_WAITING, ERROR_SUCCESS);
+    }
+    DWORD cst = item->FmtValue.CStatus;
+    if ((cst == (DWORD)PDH_CSTATUS_VALID_DATA || cst == (DWORD)PDH_CSTATUS_NEW_DATA) &&
+        isfinite(item->FmtValue.doubleValue) &&
+        item->FmtValue.doubleValue >= 0.0) {
+        return metric_ok(item->FmtValue.doubleValue);
+    }
+    return metric_unavailable(DP_STATUS_QUERY_FAILED, cst);
+}
+
+static DpMetric *disk_row_metric_ptr(DiskRow *row, int counter_id)
+{
+    switch (counter_id) {
+    case DISK_CTR_READ_BYTES:
+        return &row->read_bytes_per_sec;
+    case DISK_CTR_WRITE_BYTES:
+        return &row->write_bytes_per_sec;
+    default:
+        return NULL;
+    }
+}
+
 BOOL disk_collector_collect(DiskCollector *collector,
                             DiskList *out_list,
                             DWORD *out_error)
@@ -314,21 +350,32 @@ BOOL disk_collector_collect(DiskCollector *collector,
         goto cleanup;
     }
 
-    if (collector->counter_ok[DISK_CTR_READ_BYTES]) {
+    BOOL was_primed = collector->primed;
+    for (int c = 0; c < DISK_CTR_COUNT; ++c) {
+        if (!collector->counter_ok[c]) {
+            continue;
+        }
         DWORD count = 0;
         DWORD cst   = ERROR_SUCCESS;
-        if (read_counter_array(collector->counters[DISK_CTR_READ_BYTES], &items, &count, &cst)) {
-            for (DWORD i = 0; i < count; ++i) {
-                BOOL oom = FALSE;
-                disk_list_find_or_add(&tmp, items[i].szName, &oom);
-                if (oom) {
-                    err = ERROR_OUTOFMEMORY;
-                    goto cleanup;
+        if (!read_counter_array(collector->counters[c], &items, &count, &cst)) {
+            continue;
+        }
+        for (DWORD i = 0; i < count; ++i) {
+            BOOL oom = FALSE;
+            DiskRow *row = disk_list_find_or_add(&tmp, items[i].szName, &oom);
+            if (oom) {
+                err = ERROR_OUTOFMEMORY;
+                goto cleanup;
+            }
+            if (row != NULL) {
+                DpMetric *target = disk_row_metric_ptr(row, c);
+                if (target != NULL) {
+                    *target = pdh_item_to_metric(&items[i], DISK_COUNTER_IS_RATE[c], was_primed);
                 }
             }
-            free(items);
-            items = NULL;
         }
+        free(items);
+        items = NULL;
     }
 
     disk_list_destroy(out_list);
