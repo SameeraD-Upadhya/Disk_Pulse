@@ -19,6 +19,7 @@ set(CMAKE_C_EXTENSIONS OFF)
 
 add_executable(DiskPulse WIN32
     src/main.c
+    src/version.rc
 )
 
 # Override MinGW's default-manifest.o so the linker merges exactly one RT_MANIFEST.
