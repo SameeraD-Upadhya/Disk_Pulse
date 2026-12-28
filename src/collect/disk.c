@@ -244,6 +244,69 @@ static BOOL read_counter_array(PDH_HCOUNTER counter,
     return FALSE;
 }
 
+static BOOL disk_collector_open_query(DiskCollector *collector, DWORD *out_error)
+{
+    if (collector->query != NULL) {
+        PdhCloseQuery(collector->query);
+        collector->query = NULL;
+    }
+    collector->primed = FALSE;
+
+    PDH_STATUS st = PdhOpenQueryW(NULL, 0, &collector->query);
+    if (st != ERROR_SUCCESS) {
+        if (out_error != NULL) {
+            *out_error = (DWORD)st;
+        }
+        return FALSE;
+    }
+
+    int added = 0;
+    for (int i = 0; i < DISK_CTR_COUNT; ++i) {
+        PDH_STATUS cst = PdhAddEnglishCounterW(
+            collector->query, DISK_COUNTER_PATHS[i], 0, &collector->counters[i]);
+        if (cst == ERROR_SUCCESS) {
+            collector->counter_ok[i]  = TRUE;
+            collector->counter_err[i] = ERROR_SUCCESS;
+            added++;
+        } else {
+            collector->counters[i]    = NULL;
+            collector->counter_ok[i]  = FALSE;
+            collector->counter_err[i] = (DWORD)cst;
+        }
+    }
+
+    if (added == 0) {
+        if (out_error != NULL) {
+            *out_error = collector->counter_err[0];
+        }
+        PdhCloseQuery(collector->query);
+        collector->query = NULL;
+        return FALSE;
+    }
+
+    if (out_error != NULL) {
+        *out_error = ERROR_SUCCESS;
+    }
+    return TRUE;
+}
+
+static int compare_disk_rows(const void *a, const void *b)
+{
+    const DiskRow *da = (const DiskRow *)a;
+    const DiskRow *db = (const DiskRow *)b;
+    if (da->has_disk_number && db->has_disk_number) {
+        if (da->disk_number < db->disk_number) {
+            return -1;
+        }
+        if (da->disk_number > db->disk_number) {
+            return 1;
+        }
+    } else if (da->has_disk_number != db->has_disk_number) {
+        return da->has_disk_number ? -1 : 1;
+    }
+    return _wcsicmp(da->instance_name, db->instance_name);
+}
+
 DiskCollector *disk_collector_create(DWORD *out_error)
 {
     if (out_error != NULL) {
@@ -258,38 +321,11 @@ DiskCollector *disk_collector_create(DWORD *out_error)
         return NULL;
     }
 
-    PDH_STATUS st = PdhOpenQueryW(NULL, 0, &collector->query);
-    if (st != ERROR_SUCCESS) {
-        if (out_error != NULL) {
-            *out_error = (DWORD)st;
-        }
+    if (!disk_collector_open_query(collector, out_error)) {
         disk_collector_destroy(collector);
         return NULL;
     }
 
-    int added = 0;
-    for (int i = 0; i < DISK_CTR_COUNT; ++i) {
-        PDH_STATUS cst = PdhAddEnglishCounterW(
-            collector->query, DISK_COUNTER_PATHS[i], 0, &collector->counters[i]);
-        if (cst == ERROR_SUCCESS) {
-            collector->counter_ok[i]  = TRUE;
-            collector->counter_err[i] = ERROR_SUCCESS;
-            added++;
-        } else {
-            collector->counter_ok[i]  = FALSE;
-            collector->counter_err[i] = (DWORD)cst;
-        }
-    }
-
-    if (added == 0) {
-        if (out_error != NULL) {
-            *out_error = collector->counter_err[0];
-        }
-        disk_collector_destroy(collector);
-        return NULL;
-    }
-
-    collector->primed = FALSE;
     return collector;
 }
 
@@ -371,8 +407,26 @@ BOOL disk_collector_collect(DiskCollector *collector,
 
     PDH_STATUS st = PdhCollectQueryData(collector->query);
     if (st != ERROR_SUCCESS) {
-        err = (DWORD)st;
-        goto cleanup;
+        if (st == (PDH_STATUS)PDH_NO_DATA) {
+            /* No disk instances present right now (e.g., removable media unplugged). */
+            disk_list_destroy(out_list);
+            *out_list = tmp;
+            disk_list_init(&tmp);
+            collector->primed = FALSE;
+            ok = TRUE;
+            goto cleanup;
+        }
+        /* Reopen the query after hardware changes invalidate old handles. */
+        DWORD reopen_err = ERROR_SUCCESS;
+        if (!disk_collector_open_query(collector, &reopen_err)) {
+            err = (DWORD)st;
+            goto cleanup;
+        }
+        st = PdhCollectQueryData(collector->query);
+        if (st != ERROR_SUCCESS) {
+            err = (DWORD)st;
+            goto cleanup;
+        }
     }
 
     BOOL was_primed = collector->primed;
@@ -416,6 +470,10 @@ BOOL disk_collector_collect(DiskCollector *collector,
                 *target = metric_unavailable(DP_STATUS_QUERY_FAILED, counter_read_err[c]);
             }
         }
+    }
+
+    if (tmp.count > 1) {
+        qsort(tmp.rows, tmp.count, sizeof(DiskRow), compare_disk_rows);
     }
 
     disk_list_destroy(out_list);
