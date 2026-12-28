@@ -19,6 +19,7 @@ set(CMAKE_C_EXTENSIONS OFF)
 
 add_executable(DiskPulse WIN32
     src/main.c
+    src/core/clock.c
     src/core/handle.c
     src/core/types.c
     src/collect/process.c

@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <strsafe.h>
 #include <tlhelp32.h>
+#include "core/clock.h"
 #include "core/handle.h"
 
 void process_list_init(ProcessList *list)
@@ -204,6 +205,7 @@ BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
                 row.io.other_bytes = ioc.OtherTransferCount;
                 row.io.status      = DP_STATUS_OK;
                 row.io.error       = ERROR_SUCCESS;
+                row.sample_qpc     = clock_now();
             } else {
                 DWORD io_err = GetLastError();
                 row.io.status = map_process_error(pe.th32ProcessID, io_err);

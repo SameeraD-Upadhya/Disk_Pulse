@@ -42,6 +42,7 @@ typedef struct ProcessRow {
     DpStatus          image_path_status;
     DWORD             image_path_error;
     ProcessIoCounters io;
+    LONGLONG          sample_qpc;
 } ProcessRow;
 
 DpMetric metric_ok(double value);
