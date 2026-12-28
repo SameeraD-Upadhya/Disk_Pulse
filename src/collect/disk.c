@@ -13,6 +13,8 @@ enum DiskCounterId {
     DISK_CTR_WRITE_BYTES,
     DISK_CTR_READ_OPS,
     DISK_CTR_WRITE_OPS,
+    DISK_CTR_READ_LATENCY,
+    DISK_CTR_WRITE_LATENCY,
     DISK_CTR_COUNT
 };
 
@@ -20,10 +22,14 @@ static const WCHAR *const DISK_COUNTER_PATHS[DISK_CTR_COUNT] = {
     L"\\PhysicalDisk(*)\\Disk Read Bytes/sec",
     L"\\PhysicalDisk(*)\\Disk Write Bytes/sec",
     L"\\PhysicalDisk(*)\\Disk Reads/sec",
-    L"\\PhysicalDisk(*)\\Disk Writes/sec"
+    L"\\PhysicalDisk(*)\\Disk Writes/sec",
+    L"\\PhysicalDisk(*)\\Avg. Disk sec/Read",
+    L"\\PhysicalDisk(*)\\Avg. Disk sec/Write"
 };
 
 static const BOOL DISK_COUNTER_IS_RATE[DISK_CTR_COUNT] = {
+    TRUE,
+    TRUE,
     TRUE,
     TRUE,
     TRUE,
@@ -331,6 +337,10 @@ static DpMetric *disk_row_metric_ptr(DiskRow *row, int counter_id)
         return &row->read_ops_per_sec;
     case DISK_CTR_WRITE_OPS:
         return &row->write_ops_per_sec;
+    case DISK_CTR_READ_LATENCY:
+        return &row->read_latency_sec;
+    case DISK_CTR_WRITE_LATENCY:
+        return &row->write_latency_sec;
     default:
         return NULL;
     }
