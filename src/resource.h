@@ -17,6 +17,7 @@
 #define IDM_RET_1M            1010
 #define IDM_RET_5M            1011
 #define IDM_RET_15M           1012
+#define IDM_FOCUS_FILTER      1013
 
 #define IDC_ABOUT_TEXT        2001
 #define IDC_PROCESS_LIST      2002
@@ -24,5 +25,14 @@
 #define IDC_DISK_LIST         2004
 #define IDC_PROCESS_LABEL     2005
 #define IDC_STATUS_BAR        2006
+#define IDC_NOTICE_LABEL      2007
+#define IDC_BTN_START         2008
+#define IDC_BTN_PAUSE         2009
+#define IDC_BTN_STOP          2010
+#define IDC_COMBO_VIEW        2011
+#define IDC_EDIT_FILTER       2012
+#define IDC_CHK_HIDE_INACC    2013
+#define IDC_LBL_HIDDEN_COUNT  2014
+#define IDC_LBL_FILTER        2015
 
 #endif
