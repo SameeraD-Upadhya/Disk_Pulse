@@ -26,3 +26,8 @@ BOOL metric_read(const DpMetric *metric, double *out_value)
     *out_value = metric->value;
     return TRUE;
 }
+
+BOOL process_id_equal(ProcessId a, ProcessId b)
+{
+    return (a.pid == b.pid) && (a.creation_time == b.creation_time);
+}

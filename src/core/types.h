@@ -17,8 +17,21 @@ typedef struct DpMetric {
     DWORD    error;
 } DpMetric;
 
+typedef struct ProcessId {
+    DWORD     pid;
+    ULONGLONG creation_time;
+} ProcessId;
+
+typedef struct ProcessRow {
+    ProcessId id;
+    WCHAR     name[MAX_PATH];
+    DpStatus  status;
+    DWORD     error;
+} ProcessRow;
+
 DpMetric metric_ok(double value);
 DpMetric metric_unavailable(DpStatus status, DWORD error);
 BOOL     metric_read(const DpMetric *metric, double *out_value);
+BOOL     process_id_equal(ProcessId a, ProcessId b);
 
 #endif
