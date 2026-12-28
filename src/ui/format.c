@@ -37,6 +37,15 @@ void format_op_rate(double ops_per_sec, WCHAR *buf, size_t len)
     }
 }
 
+void format_latency_ms(double seconds, WCHAR *buf, size_t len)
+{
+    if (buf == NULL || len == 0) {
+        return;
+    }
+    double ms = (seconds > 0.0) ? (seconds * 1000.0) : 0.0;
+    StringCchPrintfW(buf, len, L"%.2f ms", ms);
+}
+
 void format_metric_unavailable(DpStatus status, WCHAR *buf, size_t len)
 {
     if (buf == NULL || len == 0) {

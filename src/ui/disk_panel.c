@@ -210,11 +210,11 @@ static void format_disk_metric_op_rate(const DpMetric *m, WCHAR *buf, size_t len
     }
 }
 
-static void format_disk_metric_latency_sec(const DpMetric *m, WCHAR *buf, size_t len)
+static void format_disk_metric_latency_ms(const DpMetric *m, WCHAR *buf, size_t len)
 {
     double val = 0.0;
     if (metric_read(m, &val)) {
-        StringCchPrintfW(buf, len, L"%.5f s", val);
+        format_latency_ms(val, buf, len);
     } else {
         format_metric_unavailable(m->status, buf, len);
     }
@@ -274,10 +274,10 @@ BOOL disk_panel_on_notify(DiskPanel *panel, const NMHDR *nmhdr)
         format_disk_metric_op_rate(&row->write_ops_per_sec, text, max_len);
         break;
     case DISK_COL_READ_LATENCY:
-        format_disk_metric_latency_sec(&row->read_latency_sec, text, max_len);
+        format_disk_metric_latency_ms(&row->read_latency_sec, text, max_len);
         break;
     case DISK_COL_WRITE_LATENCY:
-        format_disk_metric_latency_sec(&row->write_latency_sec, text, max_len);
+        format_disk_metric_latency_ms(&row->write_latency_sec, text, max_len);
         break;
     case DISK_COL_QUEUE:
         format_disk_metric_queue(&row->queue_length, text, max_len);

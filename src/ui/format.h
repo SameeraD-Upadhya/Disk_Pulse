@@ -7,6 +7,7 @@
 
 void format_byte_rate(double bytes_per_sec, WCHAR *buf, size_t len);
 void format_op_rate(double ops_per_sec, WCHAR *buf, size_t len);
+void format_latency_ms(double seconds, WCHAR *buf, size_t len);
 void format_metric_unavailable(DpStatus status, WCHAR *buf, size_t len);
 
 #endif
