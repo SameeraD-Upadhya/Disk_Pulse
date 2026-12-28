@@ -109,6 +109,14 @@ static void set_row_metrics_unavailable(ProcessRow *row, DpStatus status, DWORD 
     row->write_ops_per_sec   = metric_unavailable(status, error);
 }
 
+static BOOL counters_decreased(const ProcessIoCounters *prev, const ProcessIoCounters *curr)
+{
+    return curr->read_bytes < prev->read_bytes ||
+           curr->write_bytes < prev->write_bytes ||
+           curr->read_ops < prev->read_ops ||
+           curr->write_ops < prev->write_ops;
+}
+
 BOOL rates_update(RateTable *table, ProcessRow *rows, size_t count)
 {
     if (table == NULL || (rows == NULL && count > 0)) {
@@ -129,12 +137,15 @@ BOOL rates_update(RateTable *table, ProcessRow *rows, size_t count)
 
         RateBaseline *base = rates_find(table, row->id);
         if (base != NULL) {
+            if (counters_decreased(&base->io, &row->io)) {
+                /* Take a new baseline instead of reporting a negative or wrapped rate. */
+                base->io         = row->io;
+                base->sample_qpc = row->sample_qpc;
+                set_row_metrics_unavailable(row, DP_STATUS_WAITING, ERROR_SUCCESS);
+                continue;
+            }
             double elapsed = clock_elapsed_seconds(&table->clock, base->sample_qpc, row->sample_qpc);
-            if (elapsed > 0.0 &&
-                row->io.read_bytes >= base->io.read_bytes &&
-                row->io.write_bytes >= base->io.write_bytes &&
-                row->io.read_ops >= base->io.read_ops &&
-                row->io.write_ops >= base->io.write_ops) {
+            if (elapsed > 0.0) {
                 double r_bps = (double)(row->io.read_bytes - base->io.read_bytes) / elapsed;
                 double w_bps = (double)(row->io.write_bytes - base->io.write_bytes) / elapsed;
                 double r_ops = (double)(row->io.read_ops - base->io.read_ops) / elapsed;
