@@ -9,18 +9,24 @@ enum {
     COL_PID,
     COL_READ_RATE,
     COL_WRITE_RATE,
+    COL_TOTAL_RATE,
+    COL_READ_OPS,
+    COL_WRITE_OPS,
     COL_STATUS,
     COL_IMAGE_PATH,
     COL_COUNT
 };
 
 static const int COL_WIDTHS_96DPI[COL_COUNT] = {
-    180,
+    170,
     65,
-    110,
-    110,
-    210,
-    360
+    100,
+    100,
+    100,
+    85,
+    85,
+    190,
+    320
 };
 
 static const WCHAR *const COL_TITLES[COL_COUNT] = {
@@ -28,12 +34,18 @@ static const WCHAR *const COL_TITLES[COL_COUNT] = {
     L"PID",
     L"Read Rate",
     L"Write Rate",
+    L"Total Rate",
+    L"Read Ops/s",
+    L"Write Ops/s",
     L"Status",
     L"Image Path"
 };
 
 static const int COL_FORMATS[COL_COUNT] = {
     LVCFMT_LEFT,
+    LVCFMT_RIGHT,
+    LVCFMT_RIGHT,
+    LVCFMT_RIGHT,
     LVCFMT_RIGHT,
     LVCFMT_RIGHT,
     LVCFMT_RIGHT,
@@ -71,6 +83,33 @@ static void format_byte_rate_metric(const DpMetric *metric, WCHAR *buf, size_t l
         }
     } else {
         format_metric_status_short(metric->status, buf, len);
+    }
+}
+
+static void format_op_rate_metric(const DpMetric *metric, WCHAR *buf, size_t len)
+{
+    double val = 0.0;
+    if (metric_read(metric, &val)) {
+        StringCchPrintfW(buf, len, L"%.1f", val);
+    } else {
+        format_metric_status_short(metric->status, buf, len);
+    }
+}
+
+static void format_total_rate_metric(const DpMetric *read_metric,
+                                     const DpMetric *write_metric,
+                                     WCHAR *buf,
+                                     size_t len)
+{
+    double r = 0.0;
+    double w = 0.0;
+    if (metric_read(read_metric, &r) && metric_read(write_metric, &w)) {
+        DpMetric total = metric_ok(r + w);
+        format_byte_rate_metric(&total, buf, len);
+    } else if (read_metric->status != DP_STATUS_OK) {
+        format_metric_status_short(read_metric->status, buf, len);
+    } else {
+        format_metric_status_short(write_metric->status, buf, len);
     }
 }
 
@@ -236,6 +275,15 @@ BOOL process_list_view_on_notify(ProcessListView *view, const NMHDR *nmhdr)
         break;
     case COL_WRITE_RATE:
         format_byte_rate_metric(&row->write_bytes_per_sec, text, max_len);
+        break;
+    case COL_TOTAL_RATE:
+        format_total_rate_metric(&row->read_bytes_per_sec, &row->write_bytes_per_sec, text, max_len);
+        break;
+    case COL_READ_OPS:
+        format_op_rate_metric(&row->read_ops_per_sec, text, max_len);
+        break;
+    case COL_WRITE_OPS:
+        format_op_rate_metric(&row->write_ops_per_sec, text, max_len);
         break;
     case COL_STATUS:
         format_status(row->status, row->error, text, max_len);
