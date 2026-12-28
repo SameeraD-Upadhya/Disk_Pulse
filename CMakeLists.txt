@@ -21,6 +21,23 @@ add_executable(DiskPulse WIN32
     src/main.c
 )
 
+# Override MinGW's default-manifest.o so the linker merges exactly one RT_MANIFEST.
+set(DISKPULSE_MANIFEST_DIR "${CMAKE_CURRENT_BINARY_DIR}/manifest")
+set(DISKPULSE_MANIFEST_OBJ "${DISKPULSE_MANIFEST_DIR}/default-manifest.o")
+add_custom_command(
+    OUTPUT "${DISKPULSE_MANIFEST_OBJ}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${DISKPULSE_MANIFEST_DIR}"
+    COMMAND "${CMAKE_RC_COMPILER}" -O coff
+            -i "${CMAKE_CURRENT_SOURCE_DIR}/src/app.rc"
+            -o "${DISKPULSE_MANIFEST_OBJ}"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/app.rc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/app.manifest"
+    VERBATIM
+)
+add_custom_target(DiskPulseManifest DEPENDS "${DISKPULSE_MANIFEST_OBJ}")
+add_dependencies(DiskPulse DiskPulseManifest)
+
 target_compile_definitions(DiskPulse PRIVATE
     UNICODE
     _UNICODE
@@ -37,6 +54,7 @@ target_compile_options(DiskPulse PRIVATE
 )
 
 target_link_options(DiskPulse PRIVATE
+    "-B${DISKPULSE_MANIFEST_DIR}"
     -municode
     -mwindows
     -static
