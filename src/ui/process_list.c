@@ -3,6 +3,7 @@
 #include <commctrl.h>
 #include <limits.h>
 #include <strsafe.h>
+#include "ui/format.h"
 
 enum {
     COL_NAME = 0,
@@ -53,36 +54,13 @@ static const int COL_FORMATS[COL_COUNT] = {
     LVCFMT_LEFT
 };
 
-static void format_metric_status_short(DpStatus status, WCHAR *buf, size_t len)
-{
-    switch (status) {
-    case DP_STATUS_WAITING:
-        StringCchCopyW(buf, len, L"Waiting");
-        break;
-    case DP_STATUS_ACCESS_DENIED:
-        StringCchCopyW(buf, len, L"unavailable: access denied");
-        break;
-    case DP_STATUS_EXITED:
-        StringCchCopyW(buf, len, L"unavailable: exited");
-        break;
-    case DP_STATUS_QUERY_FAILED:
-    default:
-        StringCchCopyW(buf, len, L"unavailable: query failed");
-        break;
-    }
-}
-
 static void format_byte_rate_metric(const DpMetric *metric, WCHAR *buf, size_t len)
 {
     double val = 0.0;
     if (metric_read(metric, &val)) {
-        if (val == 0.0) {
-            StringCchCopyW(buf, len, L"0 B/s");
-        } else {
-            StringCchPrintfW(buf, len, L"%.1f B/s", val);
-        }
+        format_byte_rate(val, buf, len);
     } else {
-        format_metric_status_short(metric->status, buf, len);
+        format_metric_unavailable(metric->status, buf, len);
     }
 }
 
@@ -90,9 +68,9 @@ static void format_op_rate_metric(const DpMetric *metric, WCHAR *buf, size_t len
 {
     double val = 0.0;
     if (metric_read(metric, &val)) {
-        StringCchPrintfW(buf, len, L"%.1f", val);
+        format_op_rate(val, buf, len);
     } else {
-        format_metric_status_short(metric->status, buf, len);
+        format_metric_unavailable(metric->status, buf, len);
     }
 }
 
@@ -104,12 +82,11 @@ static void format_total_rate_metric(const DpMetric *read_metric,
     double r = 0.0;
     double w = 0.0;
     if (metric_read(read_metric, &r) && metric_read(write_metric, &w)) {
-        DpMetric total = metric_ok(r + w);
-        format_byte_rate_metric(&total, buf, len);
+        format_byte_rate(r + w, buf, len);
     } else if (read_metric->status != DP_STATUS_OK) {
-        format_metric_status_short(read_metric->status, buf, len);
+        format_metric_unavailable(read_metric->status, buf, len);
     } else {
-        format_metric_status_short(write_metric->status, buf, len);
+        format_metric_unavailable(write_metric->status, buf, len);
     }
 }
 

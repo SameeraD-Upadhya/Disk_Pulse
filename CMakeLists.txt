@@ -24,6 +24,7 @@ add_executable(DiskPulse WIN32
     src/core/rates.c
     src/core/types.c
     src/collect/process.c
+    src/ui/format.c
     src/ui/process_list.c
     src/version.rc
 )
