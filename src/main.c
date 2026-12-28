@@ -1,5 +1,10 @@
 #include <windows.h>
+#include <commctrl.h>
+#include <stdlib.h>
+#include <strsafe.h>
+#include "collect/process.h"
 #include "resource.h"
+#include "ui/process_list.h"
 #include "version.h"
 
 #define WIDE_HELPER(s) L##s
@@ -8,6 +13,11 @@
 static const WCHAR MAIN_WINDOW_CLASS[] = L"DiskPulseMainWindow";
 static const LONG  MIN_WIDTH_96DPI     = 640;
 static const LONG  MIN_HEIGHT_96DPI    = 420;
+
+typedef struct MainWindowState {
+    ProcessList     processes;
+    ProcessListView list_view;
+} MainWindowState;
 
 static LONG scale_for_dpi(LONG px, UINT dpi)
 {
@@ -33,7 +43,40 @@ static INT_PTR CALLBACK about_dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 
 static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
+    MainWindowState *state = (MainWindowState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+
     switch (msg) {
+    case WM_CREATE: {
+        const CREATESTRUCTW *cs = (const CREATESTRUCTW *)lp;
+        state = (MainWindowState *)calloc(1, sizeof(MainWindowState));
+        if (state == NULL) {
+            return -1;
+        }
+        process_list_init(&state->processes);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)state);
+
+        if (!process_list_view_create(&state->list_view, hwnd, cs->hInstance, IDC_PROCESS_LIST)) {
+            return -1;
+        }
+
+        DWORD err = ERROR_SUCCESS;
+        if (collect_processes(&state->processes, &err)) {
+            process_list_view_set_data(&state->list_view, &state->processes);
+        } else {
+            WCHAR text[128];
+            StringCchPrintfW(
+                text,
+                128,
+                L"Unable to enumerate processes (error %lu).",
+                (unsigned long)err);
+            MessageBoxW(hwnd, text, WIDE(DISKPULSE_NAME), MB_OK | MB_ICONWARNING);
+        }
+
+        RECT rc = {0};
+        GetClientRect(hwnd, &rc);
+        process_list_view_resize(&state->list_view, 0, 0, rc.right - rc.left, rc.bottom - rc.top);
+        return 0;
+    }
     case WM_GETMINMAXINFO: {
         MINMAXINFO *mmi = (MINMAXINFO *)lp;
         UINT dpi = GetDpiForWindow(hwnd);
@@ -44,6 +87,16 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         mmi->ptMinTrackSize.y = scale_for_dpi(MIN_HEIGHT_96DPI, dpi);
         return 0;
     }
+    case WM_SIZE:
+        if (state != NULL) {
+            process_list_view_resize(&state->list_view, 0, 0, LOWORD(lp), HIWORD(lp));
+        }
+        return 0;
+    case WM_NOTIFY:
+        if (state != NULL && process_list_view_on_notify(&state->list_view, (const NMHDR *)lp)) {
+            return 0;
+        }
+        return DefWindowProcW(hwnd, msg, wp, lp);
     case WM_COMMAND:
         switch (LOWORD(wp)) {
         case IDM_FILE_EXIT:
@@ -61,6 +114,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
+    case WM_NCDESTROY:
+        if (state != NULL) {
+            process_list_destroy(&state->processes);
+            free(state);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        }
+        return DefWindowProcW(hwnd, msg, wp, lp);
     default:
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
@@ -73,6 +133,13 @@ int WINAPI wWinMain(HINSTANCE instance,
 {
     (void)prev_instance;
     (void)cmd_line;
+
+    INITCOMMONCONTROLSEX icc = {0};
+    icc.dwSize = sizeof(icc);
+    icc.dwICC  = ICC_LISTVIEW_CLASSES;
+    if (!InitCommonControlsEx(&icc)) {
+        return 1;
+    }
 
     WNDCLASSEXW wc = {0};
     wc.cbSize        = sizeof(wc);
@@ -92,7 +159,7 @@ int WINAPI wWinMain(HINSTANCE instance,
         0,
         MAIN_WINDOW_CLASS,
         WIDE(DISKPULSE_NAME),
-        WS_OVERLAPPEDWINDOW,
+        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT,
         CW_USEDEFAULT,
         960,

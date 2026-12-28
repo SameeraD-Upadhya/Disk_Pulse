@@ -7,6 +7,7 @@
 #define IDM_FILE_EXIT   1001
 #define IDM_HELP_ABOUT  1002
 
-#define IDC_ABOUT_TEXT  2001
+#define IDC_ABOUT_TEXT   2001
+#define IDC_PROCESS_LIST 2002
 
 #endif
