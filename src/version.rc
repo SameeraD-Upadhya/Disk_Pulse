@@ -44,3 +44,16 @@ BEGIN
         MENUITEM "&About DiskPulse...", IDM_HELP_ABOUT
     END
 END
+
+IDD_ABOUT DIALOGEX 0, 0, 260, 128
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "About DiskPulse"
+FONT 9, "Segoe UI", 400, 0, 0x0
+BEGIN
+    LTEXT       DISKPULSE_NAME " " DISKPULSE_VER_STR "\n\n"
+                "Read-only observer for process-accounted I/O and physical-disk activity.\n"
+                "Makes no changes to processes or disks, runs no background service, and writes nothing unless you explicitly export.\n\n"
+                "Byte rates use 1024-based units (1 KB/s = 1024 B/s, 1 MB/s = 1024 KB/s, 1 GB/s = 1024 MB/s).",
+                IDC_ABOUT_TEXT, 14, 14, 232, 82
+    DEFPUSHBUTTON "OK", IDOK, 196, 102, 50, 16
+END

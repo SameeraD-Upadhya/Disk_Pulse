@@ -2,8 +2,11 @@
 #define DISKPULSE_RESOURCE_H
 
 #define IDR_MAIN_MENU   101
+#define IDD_ABOUT       102
 
 #define IDM_FILE_EXIT   1001
 #define IDM_HELP_ABOUT  1002
+
+#define IDC_ABOUT_TEXT  2001
 
 #endif

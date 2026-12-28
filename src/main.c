@@ -14,6 +14,23 @@ static LONG scale_for_dpi(LONG px, UINT dpi)
     return MulDiv(px, (int)dpi, USER_DEFAULT_SCREEN_DPI);
 }
 
+static INT_PTR CALLBACK about_dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+{
+    (void)lp;
+    switch (msg) {
+    case WM_INITDIALOG:
+        return TRUE;
+    case WM_COMMAND:
+        if (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL) {
+            EndDialog(dlg, LOWORD(wp));
+            return TRUE;
+        }
+        return FALSE;
+    default:
+        return FALSE;
+    }
+}
+
 static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
@@ -31,6 +48,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         switch (LOWORD(wp)) {
         case IDM_FILE_EXIT:
             DestroyWindow(hwnd);
+            return 0;
+        case IDM_HELP_ABOUT:
+            DialogBoxW(GetModuleHandleW(NULL),
+                       MAKEINTRESOURCEW(IDD_ABOUT),
+                       hwnd,
+                       about_dlg_proc);
             return 0;
         default:
             return DefWindowProcW(hwnd, msg, wp, lp);
