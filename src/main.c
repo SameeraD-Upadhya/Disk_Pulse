@@ -1,4 +1,5 @@
 #include <windows.h>
+#include "resource.h"
 #include "version.h"
 
 #define WIDE_HELPER(s) L##s
@@ -26,6 +27,14 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         mmi->ptMinTrackSize.y = scale_for_dpi(MIN_HEIGHT_96DPI, dpi);
         return 0;
     }
+    case WM_COMMAND:
+        switch (LOWORD(wp)) {
+        case IDM_FILE_EXIT:
+            DestroyWindow(hwnd);
+            return 0;
+        default:
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
@@ -49,6 +58,7 @@ int WINAPI wWinMain(HINSTANCE instance,
     wc.hInstance     = instance;
     wc.hCursor       = LoadCursorW(NULL, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.lpszMenuName  = MAKEINTRESOURCEW(IDR_MAIN_MENU);
     wc.lpszClassName = MAIN_WINDOW_CLASS;
 
     if (RegisterClassExW(&wc) == 0) {

@@ -1,5 +1,6 @@
 #include <windows.h>
 #include "version.h"
+#include "resource.h"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION    DISKPULSE_VER_MAJOR,DISKPULSE_VER_MINOR,DISKPULSE_VER_PATCH,DISKPULSE_VER_BUILD
@@ -29,5 +30,17 @@ BEGIN
     BLOCK "VarFileInfo"
     BEGIN
         VALUE "Translation", 0x0409, 1200
+    END
+END
+
+IDR_MAIN_MENU MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "E&xit\tAlt+F4", IDM_FILE_EXIT
+    END
+    POPUP "&Help"
+    BEGIN
+        MENUITEM "&About DiskPulse...", IDM_HELP_ABOUT
     END
 END
