@@ -348,7 +348,13 @@ static BOOL build_csv_buffer(Snapshot *const *snaps, size_t snap_count, ByteBuf 
             bb_append_csv_wide(out, pr->name, TRUE);
             snprintf(num, sizeof(num), ",%lu,", (unsigned long)pr->id.pid);
             bb_append_cstr(out, num);
-            bb_append_csv_utf8(out, status_text_utf8(pr->status), FALSE);
+            DpStatus row_st = pr->status;
+            if (row_st == DP_STATUS_OK && pr->io.status != DP_STATUS_OK) {
+                row_st = pr->io.status;
+            } else if (row_st == DP_STATUS_OK) {
+                row_st = pr->read_bytes_per_sec.status;
+            }
+            bb_append_csv_utf8(out, status_text_utf8(row_st), FALSE);
             bb_append_bytes(out, ",", 1);
             bb_append_metric(out, &pr->read_bytes_per_sec, 2);
             bb_append_bytes(out, ",", 1);
