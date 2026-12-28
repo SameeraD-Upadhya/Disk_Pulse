@@ -2,11 +2,26 @@
 
 #include <pdh.h>
 #include <pdhmsg.h>
+#include <stdint.h>
 #include <stdlib.h>
+#include <strsafe.h>
+#include <wchar.h>
+
+enum DiskCounterId {
+    DISK_CTR_READ_BYTES = 0,
+    DISK_CTR_COUNT
+};
+
+static const WCHAR *const DISK_COUNTER_PATHS[DISK_CTR_COUNT] = {
+    L"\\PhysicalDisk(*)\\Disk Read Bytes/sec"
+};
 
 struct DiskCollector {
-    PDH_HQUERY query;
-    BOOL       primed;
+    PDH_HQUERY   query;
+    PDH_HCOUNTER counters[DISK_CTR_COUNT];
+    BOOL         counter_ok[DISK_CTR_COUNT];
+    DWORD        counter_err[DISK_CTR_COUNT];
+    BOOL         primed;
 };
 
 void disk_list_init(DiskList *list)
@@ -30,6 +45,117 @@ void disk_list_destroy(DiskList *list)
     list->capacity = 0;
 }
 
+static BOOL disk_list_reserve(DiskList *list, size_t needed)
+{
+    if (needed <= list->capacity) {
+        return TRUE;
+    }
+    size_t new_cap = (list->capacity == 0) ? 8 : list->capacity;
+    while (new_cap < needed) {
+        if (new_cap > SIZE_MAX / 2) {
+            return FALSE;
+        }
+        new_cap *= 2;
+    }
+    if (new_cap > SIZE_MAX / sizeof(DiskRow)) {
+        return FALSE;
+    }
+    DiskRow *resized = (DiskRow *)realloc(list->rows, new_cap * sizeof(DiskRow));
+    if (resized == NULL) {
+        return FALSE;
+    }
+    list->rows     = resized;
+    list->capacity = new_cap;
+    return TRUE;
+}
+
+static DiskRow *disk_list_find_or_add(DiskList *list,
+                                      const WCHAR *instance_name,
+                                      BOOL *out_oom)
+{
+    if (out_oom != NULL) {
+        *out_oom = FALSE;
+    }
+    if (instance_name == NULL || instance_name[0] == L'\0' ||
+        _wcsicmp(instance_name, L"_Total") == 0) {
+        return NULL;
+    }
+    for (size_t i = 0; i < list->count; ++i) {
+        if (wcscmp(list->rows[i].instance_name, instance_name) == 0) {
+            return &list->rows[i];
+        }
+    }
+    if (list->count == SIZE_MAX || !disk_list_reserve(list, list->count + 1)) {
+        if (out_oom != NULL) {
+            *out_oom = TRUE;
+        }
+        return NULL;
+    }
+
+    DiskRow row = {0};
+    StringCchCopyW(row.instance_name, 128, instance_name);
+    DpMetric missing = metric_unavailable(DP_STATUS_QUERY_FAILED, (DWORD)PDH_CSTATUS_NO_INSTANCE);
+    row.read_bytes_per_sec  = missing;
+    row.write_bytes_per_sec = missing;
+    row.read_ops_per_sec    = missing;
+    row.write_ops_per_sec   = missing;
+    row.read_latency_sec    = missing;
+    row.write_latency_sec   = missing;
+    row.queue_length        = missing;
+
+    list->rows[list->count] = row;
+    return &list->rows[list->count++];
+}
+
+static BOOL read_counter_array(PDH_HCOUNTER counter,
+                               PDH_FMT_COUNTERVALUE_ITEM_W **out_items,
+                               DWORD *out_count,
+                               DWORD *out_status)
+{
+    *out_items  = NULL;
+    *out_count  = 0;
+    *out_status = ERROR_SUCCESS;
+
+    DWORD buf_size = 0;
+    DWORD item_count = 0;
+    PDH_STATUS st = PdhGetFormattedCounterArrayW(
+        counter, PDH_FMT_DOUBLE, &buf_size, &item_count, NULL);
+
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        if (st == ERROR_SUCCESS && item_count == 0) {
+            return TRUE;
+        }
+        if (st != (PDH_STATUS)PDH_MORE_DATA || buf_size == 0) {
+            *out_status = (DWORD)st;
+            return FALSE;
+        }
+
+        PDH_FMT_COUNTERVALUE_ITEM_W *buf =
+            (PDH_FMT_COUNTERVALUE_ITEM_W *)malloc(buf_size);
+        if (buf == NULL) {
+            *out_status = ERROR_OUTOFMEMORY;
+            return FALSE;
+        }
+
+        st = PdhGetFormattedCounterArrayW(
+            counter, PDH_FMT_DOUBLE, &buf_size, &item_count, buf);
+        if (st == ERROR_SUCCESS) {
+            *out_items = buf;
+            *out_count = item_count;
+            return TRUE;
+        }
+
+        free(buf);
+        if (st != (PDH_STATUS)PDH_MORE_DATA) {
+            *out_status = (DWORD)st;
+            return FALSE;
+        }
+    }
+
+    *out_status = (DWORD)st;
+    return FALSE;
+}
+
 DiskCollector *disk_collector_create(DWORD *out_error)
 {
     if (out_error != NULL) {
@@ -48,6 +174,28 @@ DiskCollector *disk_collector_create(DWORD *out_error)
     if (st != ERROR_SUCCESS) {
         if (out_error != NULL) {
             *out_error = (DWORD)st;
+        }
+        disk_collector_destroy(collector);
+        return NULL;
+    }
+
+    int added = 0;
+    for (int i = 0; i < DISK_CTR_COUNT; ++i) {
+        PDH_STATUS cst = PdhAddEnglishCounterW(
+            collector->query, DISK_COUNTER_PATHS[i], 0, &collector->counters[i]);
+        if (cst == ERROR_SUCCESS) {
+            collector->counter_ok[i]  = TRUE;
+            collector->counter_err[i] = ERROR_SUCCESS;
+            added++;
+        } else {
+            collector->counter_ok[i]  = FALSE;
+            collector->counter_err[i] = (DWORD)cst;
+        }
+    }
+
+    if (added == 0) {
+        if (out_error != NULL) {
+            *out_error = collector->counter_err[0];
         }
         disk_collector_destroy(collector);
         return NULL;
@@ -81,28 +229,54 @@ BOOL disk_collector_collect(DiskCollector *collector,
                             DiskList *out_list,
                             DWORD *out_error)
 {
+    BOOL                         ok    = FALSE;
+    DWORD                        err   = ERROR_SUCCESS;
+    PDH_FMT_COUNTERVALUE_ITEM_W *items = NULL;
+    DiskList                     tmp;
+
+    disk_list_init(&tmp);
     if (out_error != NULL) {
         *out_error = ERROR_SUCCESS;
     }
     if (collector == NULL || collector->query == NULL || out_list == NULL) {
-        if (out_error != NULL) {
-            *out_error = ERROR_INVALID_PARAMETER;
-        }
-        return FALSE;
+        err = ERROR_INVALID_PARAMETER;
+        goto cleanup;
     }
 
     PDH_STATUS st = PdhCollectQueryData(collector->query);
     if (st != ERROR_SUCCESS) {
-        if (out_error != NULL) {
-            *out_error = (DWORD)st;
-        }
-        return FALSE;
+        err = (DWORD)st;
+        goto cleanup;
     }
 
-    DiskList tmp;
-    disk_list_init(&tmp);
+    if (collector->counter_ok[DISK_CTR_READ_BYTES]) {
+        DWORD count = 0;
+        DWORD cst   = ERROR_SUCCESS;
+        if (read_counter_array(collector->counters[DISK_CTR_READ_BYTES], &items, &count, &cst)) {
+            for (DWORD i = 0; i < count; ++i) {
+                BOOL oom = FALSE;
+                disk_list_find_or_add(&tmp, items[i].szName, &oom);
+                if (oom) {
+                    err = ERROR_OUTOFMEMORY;
+                    goto cleanup;
+                }
+            }
+            free(items);
+            items = NULL;
+        }
+    }
+
     disk_list_destroy(out_list);
     *out_list = tmp;
+    disk_list_init(&tmp);
     collector->primed = TRUE;
-    return TRUE;
+    ok = TRUE;
+
+cleanup:
+    free(items);
+    disk_list_destroy(&tmp);
+    if (!ok && out_error != NULL) {
+        *out_error = err;
+    }
+    return ok;
 }
