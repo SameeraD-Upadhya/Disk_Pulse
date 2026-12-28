@@ -169,19 +169,23 @@ BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
         row.id.pid           = pe.th32ProcessID;
         row.id.creation_time = 0;
         StringCchCopyW(row.name, MAX_PATH, pe.szExeFile);
-        row.status = DP_STATUS_OK;
-        row.error  = ERROR_SUCCESS;
+        row.status              = DP_STATUS_OK;
+        row.error               = ERROR_SUCCESS;
+        row.read_bytes_per_sec  = metric_unavailable(DP_STATUS_WAITING, ERROR_SUCCESS);
+        row.write_bytes_per_sec = metric_unavailable(DP_STATUS_WAITING, ERROR_SUCCESS);
 
         proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
         if (proc == NULL) {
             DWORD open_err = GetLastError();
-            row.status            = map_process_error(pe.th32ProcessID, open_err);
-            row.error             = open_err;
-            row.image_path        = NULL;
-            row.image_path_status = row.status;
-            row.image_path_error  = row.error;
-            row.io.status         = row.status;
-            row.io.error          = row.error;
+            row.status              = map_process_error(pe.th32ProcessID, open_err);
+            row.error               = open_err;
+            row.image_path          = NULL;
+            row.image_path_status   = row.status;
+            row.image_path_error    = row.error;
+            row.io.status           = row.status;
+            row.io.error            = row.error;
+            row.read_bytes_per_sec  = metric_unavailable(row.status, row.error);
+            row.write_bytes_per_sec = metric_unavailable(row.status, row.error);
         } else {
             FILETIME ft_create = {0};
             FILETIME ft_exit   = {0};
@@ -192,8 +196,10 @@ BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
                                        (ULONGLONG)ft_create.dwLowDateTime;
             } else {
                 DWORD times_err = GetLastError();
-                row.status = map_process_error(pe.th32ProcessID, times_err);
-                row.error  = times_err;
+                row.status              = map_process_error(pe.th32ProcessID, times_err);
+                row.error               = times_err;
+                row.read_bytes_per_sec  = metric_unavailable(row.status, row.error);
+                row.write_bytes_per_sec = metric_unavailable(row.status, row.error);
             }
             IO_COUNTERS ioc = {0};
             if (GetProcessIoCounters(proc, &ioc)) {
@@ -208,8 +214,10 @@ BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
                 row.sample_qpc     = clock_now();
             } else {
                 DWORD io_err = GetLastError();
-                row.io.status = map_process_error(pe.th32ProcessID, io_err);
-                row.io.error  = io_err;
+                row.io.status           = map_process_error(pe.th32ProcessID, io_err);
+                row.io.error            = io_err;
+                row.read_bytes_per_sec  = metric_unavailable(row.io.status, row.io.error);
+                row.write_bytes_per_sec = metric_unavailable(row.io.status, row.io.error);
             }
             DWORD oom_err = ERROR_SUCCESS;
             if (!query_image_path(proc, pe.th32ProcessID, &path_buf, &path_cap, &row, &oom_err)) {

@@ -1,5 +1,6 @@
 #include "core/rates.h"
 
+#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -100,6 +101,12 @@ static RateBaseline *rates_append(RateTable *table, const ProcessRow *row)
     return entry;
 }
 
+static void set_row_byte_metrics_unavailable(ProcessRow *row, DpStatus status, DWORD error)
+{
+    row->read_bytes_per_sec  = metric_unavailable(status, error);
+    row->write_bytes_per_sec = metric_unavailable(status, error);
+}
+
 BOOL rates_update(RateTable *table, ProcessRow *rows, size_t count)
 {
     if (table == NULL || (rows == NULL && count > 0)) {
@@ -109,14 +116,38 @@ BOOL rates_update(RateTable *table, ProcessRow *rows, size_t count)
     BOOL ok = TRUE;
     for (size_t i = 0; i < count; ++i) {
         ProcessRow *row = &rows[i];
-        if (row->status != DP_STATUS_OK || row->io.status != DP_STATUS_OK) {
+        if (row->status != DP_STATUS_OK) {
+            set_row_byte_metrics_unavailable(row, row->status, row->error);
             continue;
         }
+        if (row->io.status != DP_STATUS_OK) {
+            set_row_byte_metrics_unavailable(row, row->io.status, row->io.error);
+            continue;
+        }
+
         RateBaseline *base = rates_find(table, row->id);
         if (base != NULL) {
-            base->io         = row->io;
-            base->sample_qpc = row->sample_qpc;
-        } else if (rates_append(table, row) == NULL) {
+            double elapsed = clock_elapsed_seconds(&table->clock, base->sample_qpc, row->sample_qpc);
+            if (elapsed > 0.0 &&
+                row->io.read_bytes >= base->io.read_bytes &&
+                row->io.write_bytes >= base->io.write_bytes) {
+                double r_bps = (double)(row->io.read_bytes - base->io.read_bytes) / elapsed;
+                double w_bps = (double)(row->io.write_bytes - base->io.write_bytes) / elapsed;
+                if (isfinite(r_bps) && isfinite(w_bps)) {
+                    row->read_bytes_per_sec  = metric_ok(r_bps);
+                    row->write_bytes_per_sec = metric_ok(w_bps);
+                } else {
+                    set_row_byte_metrics_unavailable(row, DP_STATUS_QUERY_FAILED, ERROR_ARITHMETIC_OVERFLOW);
+                }
+                base->io         = row->io;
+                base->sample_qpc = row->sample_qpc;
+            } else {
+                set_row_byte_metrics_unavailable(row, DP_STATUS_WAITING, ERROR_SUCCESS);
+            }
+        } else if (rates_append(table, row) != NULL) {
+            set_row_byte_metrics_unavailable(row, DP_STATUS_WAITING, ERROR_SUCCESS);
+        } else {
+            set_row_byte_metrics_unavailable(row, DP_STATUS_QUERY_FAILED, ERROR_OUTOFMEMORY);
             ok = FALSE;
         }
     }
