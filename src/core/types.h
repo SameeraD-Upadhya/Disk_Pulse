@@ -49,6 +49,20 @@ typedef struct ProcessRow {
     DpMetric          write_ops_per_sec;
 } ProcessRow;
 
+typedef struct DiskRow {
+    WCHAR    instance_name[128];
+    BOOL     has_disk_number;
+    DWORD    disk_number;
+    WCHAR    drive_letters[64];
+    DpMetric read_bytes_per_sec;
+    DpMetric write_bytes_per_sec;
+    DpMetric read_ops_per_sec;
+    DpMetric write_ops_per_sec;
+    DpMetric read_latency_sec;
+    DpMetric write_latency_sec;
+    DpMetric queue_length;
+} DiskRow;
+
 DpMetric metric_ok(double value);
 DpMetric metric_unavailable(DpStatus status, DWORD error);
 BOOL     metric_read(const DpMetric *metric, double *out_value);

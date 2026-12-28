@@ -23,6 +23,7 @@ add_executable(DiskPulse WIN32
     src/core/handle.c
     src/core/rates.c
     src/core/types.c
+    src/collect/disk.c
     src/collect/process.c
     src/ui/format.c
     src/ui/process_list.c
@@ -36,6 +37,7 @@ target_include_directories(DiskPulse PRIVATE
 target_link_libraries(DiskPulse PRIVATE
     comctl32
     gdi32
+    pdh
 )
 
 # Override MinGW's default-manifest.o so the linker merges exactly one RT_MANIFEST.
