@@ -34,5 +34,10 @@
 #define IDC_CHK_HIDE_INACC    2013
 #define IDC_LBL_HIDDEN_COUNT  2014
 #define IDC_LBL_FILTER        2015
+#define IDC_LBL_RANGE         2016
+#define IDC_COMBO_RANGE       2017
+#define IDC_DISK_CHART        2018
+#define IDC_DETAILS_INFO      2019
+#define IDC_DETAILS_CHART     2020
 
 #endif

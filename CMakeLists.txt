@@ -30,6 +30,8 @@ add_executable(DiskPulse WIN32
     src/core/types.c
     src/collect/disk.c
     src/collect/process.c
+    src/ui/chart.c
+    src/ui/details_pane.c
     src/ui/disk_panel.c
     src/ui/format.c
     src/ui/process_list.c

@@ -2,11 +2,14 @@
 #include <commctrl.h>
 #include <stdlib.h>
 #include <strsafe.h>
+#include "core/clock.h"
 #include "core/ring.h"
 #include "core/sampler.h"
 #include "core/snapshot.h"
 #include "core/stats.h"
 #include "resource.h"
+#include "ui/chart.h"
+#include "ui/details_pane.h"
 #include "ui/disk_panel.h"
 #include "ui/process_list.h"
 #include "version.h"
@@ -17,12 +20,14 @@
 #define WM_APP_SNAPSHOT (WM_APP + 1)
 
 static const WCHAR MAIN_WINDOW_CLASS[] = L"DiskPulseMainWindow";
-static const LONG  MIN_WIDTH_96DPI     = 760;
-static const LONG  MIN_HEIGHT_96DPI    = 500;
+static const LONG  MIN_WIDTH_96DPI     = 840;
+static const LONG  MIN_HEIGHT_96DPI    = 580;
 
 typedef struct MainWindowState {
     Sampler        *sampler;
     Snapshot       *current_snap;
+    MonoClock       clock;
+    UINT            range_min;
     HWND            notice_label;
     HWND            btn_start;
     HWND            btn_pause;
@@ -32,9 +37,13 @@ typedef struct MainWindowState {
     HWND            edit_filter;
     HWND            chk_hide;
     HWND            lbl_hidden;
-    ProcessListView list_view;
-    HWND            process_label;
+    HWND            lbl_range;
+    HWND            combo_range;
     DiskPanel       disk_panel;
+    HWND            disk_chart;
+    HWND            process_label;
+    ProcessListView list_view;
+    DetailsPane     details_pane;
     HWND            status_bar;
     UINT            dpi;
     HFONT           ui_font;
@@ -55,6 +64,15 @@ static HFONT create_ui_font_for_dpi(UINT dpi)
     return CreateFontIndirectW(&ncm.lfMessageFont);
 }
 
+static UINT effective_range_sec(const MainWindowState *state, UINT retention_min)
+{
+    UINT r = (state->range_min > 0) ? state->range_min : 5;
+    if (retention_min > 0 && r > retention_min) {
+        r = retention_min;
+    }
+    return r * 60u;
+}
+
 static void update_hidden_count_label(MainWindowState *state)
 {
     if (state == NULL || state->lbl_hidden == NULL) {
@@ -67,44 +85,137 @@ static void update_hidden_count_label(MainWindowState *state)
     SetWindowTextW(state->lbl_hidden, buf);
 }
 
-static void update_overlap_context(MainWindowState *state)
+static const ProcessRow *find_selected_process_row(const MainWindowState *state)
 {
-    if (state == NULL || state->sampler == NULL || state->current_snap == NULL) {
-        process_list_view_set_overlap_context(&state->list_view, FALSE, FALSE, NULL);
+    if (state == NULL || state->current_snap == NULL) {
+        return NULL;
+    }
+    ProcessId id = {0};
+    if (!process_list_view_get_selected(&state->list_view, &id)) {
+        return NULL;
+    }
+    for (size_t i = 0; i < state->current_snap->processes.count; ++i) {
+        if (process_id_equal(state->current_snap->processes.rows[i].id, id)) {
+            return &state->current_snap->processes.rows[i];
+        }
+    }
+    return NULL;
+}
+
+static void update_history_views(MainWindowState *state)
+{
+    if (state == NULL || state->sampler == NULL) {
         return;
     }
 
+    SamplerStatus st;
+    sampler_get_status(state->sampler, &st);
+    UINT range_sec = effective_range_sec(state, st.retention_min);
+
     Snapshot **snaps = NULL;
     size_t snap_count = 0;
-    if (!sampler_copy_history(state->sampler, &snaps, &snap_count) || snap_count == 0) {
-        process_list_view_set_overlap_context(&state->list_view, FALSE, FALSE, NULL);
-        ring_free_copied(snaps, snap_count);
+    if (!sampler_copy_history(state->sampler, &snaps, &snap_count)) {
         return;
     }
 
     const WCHAR *sel_disk = disk_panel_get_selected(&state->disk_panel);
-    SessionMedians medians;
-    stats_compute_session_medians(snaps, snap_count, sel_disk, &medians);
 
-    BOOL disk_above = FALSE;
-    double mdr = 0.0, mdw = 0.0;
-    BOOL have_mdr = metric_read(&medians.disk_read_median, &mdr);
-    BOOL have_mdw = metric_read(&medians.disk_write_median, &mdw);
-    for (size_t d = 0; d < state->current_snap->disks.count; ++d) {
-        const DiskRow *disk = &state->current_snap->disks.rows[d];
-        if (sel_disk != NULL && wcscmp(disk->instance_name, sel_disk) != 0) {
-            continue;
+    /* Overlap context */
+    if (state->current_snap != NULL && snap_count > 0) {
+        SessionMedians medians;
+        stats_compute_session_medians(snaps, snap_count, sel_disk, &medians);
+
+        BOOL disk_above = FALSE;
+        double mdr = 0.0, mdw = 0.0;
+        BOOL have_mdr = metric_read(&medians.disk_read_median, &mdr);
+        BOOL have_mdw = metric_read(&medians.disk_write_median, &mdw);
+        for (size_t d = 0; d < state->current_snap->disks.count; ++d) {
+            const DiskRow *disk = &state->current_snap->disks.rows[d];
+            if (sel_disk != NULL && wcscmp(disk->instance_name, sel_disk) != 0) {
+                continue;
+            }
+            double vr = 0.0, vw = 0.0;
+            if (have_mdr && metric_read(&disk->read_bytes_per_sec, &vr) && vr > 0.0 && vr > mdr) {
+                disk_above = TRUE;
+            }
+            if (have_mdw && metric_read(&disk->write_bytes_per_sec, &vw) && vw > 0.0 && vw > mdw) {
+                disk_above = TRUE;
+            }
         }
-        double vr = 0.0, vw = 0.0;
-        if (have_mdr && metric_read(&disk->read_bytes_per_sec, &vr) && vr > 0.0 && vr > mdr) {
-            disk_above = TRUE;
-        }
-        if (have_mdw && metric_read(&disk->write_bytes_per_sec, &vw) && vw > 0.0 && vw > mdw) {
-            disk_above = TRUE;
+        process_list_view_set_overlap_context(&state->list_view, TRUE, disk_above, &medians);
+    } else {
+        process_list_view_set_overlap_context(&state->list_view, FALSE, FALSE, NULL);
+    }
+
+    /* Disk timeline chart */
+    if (state->disk_chart != NULL) {
+        chart_set_range(state->disk_chart, range_sec, state->clock.frequency);
+        if (!st.pdh_available) {
+            chart_set_title(state->disk_chart, L"Physical-disk activity");
+            chart_set_empty_text(state->disk_chart, L"PDH unavailable; process monitoring continues.");
+            chart_set_points(state->disk_chart, NULL, 0);
+        } else {
+            WCHAR title[160];
+            if (sel_disk != NULL) {
+                StringCchPrintfW(title, 160, L"Physical-disk: %s", sel_disk);
+            } else {
+                StringCchCopyW(title, 160, L"Physical-disk activity (max across disks)");
+            }
+            chart_set_title(state->disk_chart, title);
+            chart_set_empty_text(
+                state->disk_chart,
+                (st.state == STATE_IDLE)
+                    ? L"Idle. Click Start (F9) to begin monitoring."
+                    : L"Waiting for disk samples...");
+
+            if (snap_count > 0) {
+                ChartPoint *pts = (ChartPoint *)calloc(snap_count, sizeof(ChartPoint));
+                if (pts != NULL) {
+                    for (size_t i = 0; i < snap_count; ++i) {
+                        const Snapshot *s = snaps[i];
+                        pts[i].qpc        = s->mono_qpc;
+                        pts[i].utc        = s->utc_time;
+                        pts[i].gap_before = s->gap_before;
+                        for (size_t d = 0; d < s->disks.count; ++d) {
+                            const DiskRow *disk = &s->disks.rows[d];
+                            if (sel_disk != NULL && wcscmp(disk->instance_name, sel_disk) != 0) {
+                                continue;
+                            }
+                            double v = 0.0;
+                            if (metric_read(&disk->read_bytes_per_sec, &v)) {
+                                if (!pts[i].read_ok || v > pts[i].read_bps) {
+                                    pts[i].read_bps = v;
+                                    pts[i].read_ok  = TRUE;
+                                }
+                            }
+                            if (metric_read(&disk->write_bytes_per_sec, &v)) {
+                                if (!pts[i].write_ok || v > pts[i].write_bps) {
+                                    pts[i].write_bps = v;
+                                    pts[i].write_ok  = TRUE;
+                                }
+                            }
+                        }
+                    }
+                    chart_set_points(state->disk_chart, pts, snap_count);
+                    free(pts);
+                }
+            } else {
+                chart_set_points(state->disk_chart, NULL, 0);
+            }
         }
     }
 
-    process_list_view_set_overlap_context(&state->list_view, TRUE, disk_above, &medians);
+    /* Process details pane */
+    const ProcessRow *sel_row = find_selected_process_row(state);
+    details_pane_update(
+        &state->details_pane,
+        sel_row,
+        (sel_row != NULL),
+        snaps,
+        snap_count,
+        range_sec,
+        state->clock.frequency);
+
     ring_free_copied(snaps, snap_count);
 }
 
@@ -159,16 +270,12 @@ static void update_status_and_menus(HWND hwnd, MainWindowState *state)
     BOOL can_pause = (st.state == STATE_MONITORING || st.state == STATE_PAUSED);
     BOOL can_stop  = (st.state == STATE_MONITORING || st.state == STATE_PAUSED);
 
-    if (state->btn_start != NULL) {
-        EnableWindow(state->btn_start, can_start);
-    }
+    if (state->btn_start != NULL) { EnableWindow(state->btn_start, can_start); }
     if (state->btn_pause != NULL) {
         EnableWindow(state->btn_pause, can_pause);
         SetWindowTextW(state->btn_pause, (st.state == STATE_PAUSED) ? L"Resume" : L"Pause");
     }
-    if (state->btn_stop != NULL) {
-        EnableWindow(state->btn_stop, can_stop);
-    }
+    if (state->btn_stop != NULL) { EnableWindow(state->btn_stop, can_stop); }
 
     HMENU menu = GetMenu(hwnd);
     if (menu != NULL) {
@@ -195,11 +302,14 @@ static void apply_dpi(MainWindowState *state, UINT dpi)
 
     process_list_view_apply_dpi(&state->list_view, use_font, dpi);
     disk_panel_apply_dpi(&state->disk_panel, use_font, dpi);
+    chart_apply_dpi(state->disk_chart, use_font, dpi);
+    details_pane_apply_dpi(&state->details_pane, use_font, dpi);
 
     HWND controls[] = {
         state->notice_label, state->btn_start, state->btn_pause, state->btn_stop,
         state->combo_view, state->lbl_filter, state->edit_filter,
-        state->chk_hide, state->lbl_hidden, state->process_label
+        state->chk_hide, state->lbl_hidden, state->lbl_range, state->combo_range,
+        state->process_label
     };
     if (use_font != NULL) {
         for (size_t i = 0; i < sizeof(controls) / sizeof(controls[0]); ++i) {
@@ -222,9 +332,9 @@ static void layout_main_window(MainWindowState *state, int width, int height)
 {
     UINT dpi = (state->dpi != 0) ? state->dpi : USER_DEFAULT_SCREEN_DPI;
     int pad = (int)scale_for_dpi(6, dpi);
-    int notice_h = (int)scale_for_dpi(22, dpi);
-    int bar_h = (int)scale_for_dpi(26, dpi);
-    int label_h = (int)scale_for_dpi(22, dpi);
+    int notice_h = (int)scale_for_dpi(20, dpi);
+    int bar_h = (int)scale_for_dpi(24, dpi);
+    int label_h = (int)scale_for_dpi(20, dpi);
 
     int sb_h = 0;
     if (state->status_bar != NULL) {
@@ -242,43 +352,67 @@ static void layout_main_window(MainWindowState *state, int width, int height)
     }
 
     int x = pad;
-    int bw = (int)scale_for_dpi(72, dpi);
+    int bw = (int)scale_for_dpi(66, dpi);
     int tb_y = y + (int)scale_for_dpi(3, dpi);
     if (state->btn_start != NULL) { MoveWindow(state->btn_start, x, tb_y, bw, bar_h, TRUE); x += bw + pad; }
     if (state->btn_pause != NULL) { MoveWindow(state->btn_pause, x, tb_y, bw, bar_h, TRUE); x += bw + pad; }
     if (state->btn_stop  != NULL) { MoveWindow(state->btn_stop,  x, tb_y, bw, bar_h, TRUE); x += bw + pad * 2; }
-    int cw = (int)scale_for_dpi(120, dpi);
-    if (state->combo_view != NULL) { MoveWindow(state->combo_view, x, tb_y, cw, bar_h * 4, TRUE); x += cw + pad * 2; }
-    int fw = (int)scale_for_dpi(46, dpi);
+    int cw = (int)scale_for_dpi(110, dpi);
+    if (state->combo_view != NULL) { MoveWindow(state->combo_view, x, tb_y, cw, bar_h * 4, TRUE); x += cw + pad; }
+    int rw = (int)scale_for_dpi(44, dpi);
+    if (state->lbl_range != NULL) { MoveWindow(state->lbl_range, x, tb_y, rw, bar_h, TRUE); x += rw + 2; }
+    int rcw = (int)scale_for_dpi(68, dpi);
+    if (state->combo_range != NULL) { MoveWindow(state->combo_range, x, tb_y, rcw, bar_h * 4, TRUE); x += rcw + pad; }
+    int fw = (int)scale_for_dpi(38, dpi);
     if (state->lbl_filter != NULL) { MoveWindow(state->lbl_filter, x, tb_y, fw, bar_h, TRUE); x += fw + 2; }
-    int ew = (int)scale_for_dpi(160, dpi);
-    if (state->edit_filter != NULL) { MoveWindow(state->edit_filter, x, tb_y, ew, bar_h, TRUE); x += ew + pad * 2; }
-    int chw = (int)scale_for_dpi(140, dpi);
+    int ew = (int)scale_for_dpi(130, dpi);
+    if (state->edit_filter != NULL) { MoveWindow(state->edit_filter, x, tb_y, ew, bar_h, TRUE); x += ew + pad; }
+    int chw = (int)scale_for_dpi(125, dpi);
     if (state->chk_hide != NULL) { MoveWindow(state->chk_hide, x, tb_y, chw, bar_h, TRUE); x += chw + pad; }
     if (state->lbl_hidden != NULL) {
         MoveWindow(state->lbl_hidden, x, tb_y, (width > x + pad) ? (width - x - pad) : 0, bar_h, TRUE);
     }
-    y += bar_h + (int)scale_for_dpi(8, dpi);
+    y += bar_h + (int)scale_for_dpi(7, dpi);
 
     int usable_h = (height - sb_h > y) ? (height - sb_h - y) : 0;
-    int disk_min_h = (int)scale_for_dpi(135, dpi);
-    int disk_h = (usable_h * 28) / 100;
-    if (disk_h < disk_min_h) {
-        disk_h = disk_min_h;
+    int top_h = (usable_h * 34) / 100;
+    int min_top = (int)scale_for_dpi(150, dpi);
+    if (top_h < min_top) {
+        top_h = min_top;
     }
-    if (disk_h > usable_h / 2) {
-        disk_h = usable_h / 2;
+    if (top_h > usable_h / 2) {
+        top_h = usable_h / 2;
     }
 
-    disk_panel_resize(&state->disk_panel, 0, y, width, disk_h, dpi);
-    int proc_y = y + disk_h;
-    if (state->process_label != NULL) {
-        int lh = (proc_y + label_h <= height - sb_h) ? label_h : 0;
-        MoveWindow(state->process_label, pad, proc_y, (width > pad * 2) ? (width - pad * 2) : 0, lh, TRUE);
-        proc_y += lh;
+    int left_w = (width * 56) / 100;
+    int right_x = left_w + pad;
+    int right_w = (width > right_x) ? (width - right_x) : 0;
+
+    disk_panel_resize(&state->disk_panel, 0, y, left_w, top_h, dpi);
+    if (state->disk_chart != NULL) {
+        MoveWindow(state->disk_chart, right_x, y, right_w, top_h, TRUE);
     }
-    int list_h = (height - sb_h > proc_y) ? (height - sb_h - proc_y) : 0;
-    process_list_view_resize(&state->list_view, 0, proc_y, width, list_h);
+
+    int bot_y = y + top_h + pad;
+    int bot_h = (height - sb_h > bot_y) ? (height - sb_h - bot_y) : 0;
+    int det_h = (bot_h * 34) / 100;
+    int min_det = (int)scale_for_dpi(130, dpi);
+    if (det_h < min_det) {
+        det_h = min_det;
+    }
+    if (det_h > bot_h / 2) {
+        det_h = bot_h / 2;
+    }
+    int list_area_h = (bot_h > det_h) ? (bot_h - det_h) : 0;
+
+    if (state->process_label != NULL) {
+        int lh = (list_area_h >= label_h) ? label_h : list_area_h;
+        MoveWindow(state->process_label, pad, bot_y, (width > pad * 2) ? (width - pad * 2) : 0, lh, TRUE);
+        bot_y += lh;
+        list_area_h -= lh;
+    }
+    process_list_view_resize(&state->list_view, 0, bot_y, width, list_area_h);
+    details_pane_resize(&state->details_pane, pad, bot_y + list_area_h + 2, (width > pad * 2) ? (width - pad * 2) : 0, (det_h > 2) ? (det_h - 2) : 0, dpi);
 }
 
 static void handle_start_command(HWND hwnd, MainWindowState *state)
@@ -342,6 +476,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (state == NULL) {
             return -1;
         }
+        state->range_min = 5;
+        clock_init(&state->clock);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)state);
 
         state->notice_label = CreateWindowExW(
@@ -372,6 +508,19 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SendMessageW(state->combo_view, CB_ADDSTRING, 0, (LPARAM)L"Top readers");
         SendMessageW(state->combo_view, CB_SETCURSEL, 0, 0);
 
+        state->lbl_range = CreateWindowExW(
+            0, L"STATIC", L"Range:",
+            WS_CHILD | WS_VISIBLE | SS_RIGHT | SS_CENTERIMAGE,
+            0, 0, 0, 0, hwnd, (HMENU)(INT_PTR)IDC_LBL_RANGE, cs->hInstance, NULL);
+        state->combo_range = CreateWindowExW(
+            0, L"COMBOBOX", L"",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST,
+            0, 0, 0, 0, hwnd, (HMENU)(INT_PTR)IDC_COMBO_RANGE, cs->hInstance, NULL);
+        SendMessageW(state->combo_range, CB_ADDSTRING, 0, (LPARAM)L"1 min");
+        SendMessageW(state->combo_range, CB_ADDSTRING, 0, (LPARAM)L"5 min");
+        SendMessageW(state->combo_range, CB_ADDSTRING, 0, (LPARAM)L"15 min");
+        SendMessageW(state->combo_range, CB_SETCURSEL, 1, 0);
+
         state->lbl_filter = CreateWindowExW(
             0, L"STATIC", L"Filter:",
             WS_CHILD | WS_VISIBLE | SS_RIGHT | SS_CENTERIMAGE,
@@ -393,6 +542,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (!disk_panel_create(&state->disk_panel, hwnd, cs->hInstance, IDC_DISK_LABEL, IDC_DISK_LIST)) {
             return -1;
         }
+        state->disk_chart = chart_create(hwnd, cs->hInstance, IDC_DISK_CHART);
+        chart_set_title(state->disk_chart, L"Physical-disk activity");
 
         state->process_label = CreateWindowExW(
             0, L"STATIC",
@@ -401,6 +552,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             0, 0, 0, 0, hwnd, (HMENU)(INT_PTR)IDC_PROCESS_LABEL, cs->hInstance, NULL);
 
         if (!process_list_view_create(&state->list_view, hwnd, cs->hInstance, IDC_PROCESS_LIST)) {
+            return -1;
+        }
+
+        if (!details_pane_create(&state->details_pane, hwnd, cs->hInstance, IDC_DETAILS_INFO, IDC_DETAILS_CHART)) {
             return -1;
         }
 
@@ -425,6 +580,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         GetClientRect(hwnd, &rc);
         layout_main_window(state, rc.right - rc.left, rc.bottom - rc.top);
         update_status_and_menus(hwnd, state);
+        update_history_views(state);
         return 0;
     }
     case WM_APP_SNAPSHOT:
@@ -435,7 +591,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 disk_panel_set_data(&state->disk_panel, NULL);
                 snapshot_destroy(state->current_snap);
                 state->current_snap = snap;
-                update_overlap_context(state);
+                update_history_views(state);
                 process_list_view_set_data(&state->list_view, &snap->processes);
                 disk_panel_set_data(&state->disk_panel, &snap->disks);
                 update_hidden_count_label(state);
@@ -471,18 +627,32 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 SWP_NOZORDER | SWP_NOACTIVATE);
         }
         return 0;
+    case WM_SYSCOLORCHANGE:
+        if (state != NULL) {
+            if (state->disk_chart != NULL) {
+                SendMessageW(state->disk_chart, WM_SYSCOLORCHANGE, wp, lp);
+            }
+            if (state->details_pane.chart_hwnd != NULL) {
+                SendMessageW(state->details_pane.chart_hwnd, WM_SYSCOLORCHANGE, wp, lp);
+            }
+        }
+        return 0;
     case WM_NOTIFY:
         if (state != NULL) {
             const NMHDR *nmhdr = (const NMHDR *)lp;
             BOOL disk_sel_changed = FALSE;
             if (disk_panel_on_notify(&state->disk_panel, nmhdr, &disk_sel_changed)) {
                 if (disk_sel_changed) {
-                    update_overlap_context(state);
+                    update_history_views(state);
                     InvalidateRect(state->list_view.hwnd, NULL, FALSE);
                 }
                 return 0;
             }
-            if (process_list_view_on_notify(&state->list_view, nmhdr, NULL)) {
+            BOOL proc_sel_changed = FALSE;
+            if (process_list_view_on_notify(&state->list_view, nmhdr, &proc_sel_changed)) {
+                if (proc_sel_changed) {
+                    update_history_views(state);
+                }
                 return 0;
             }
         }
@@ -515,6 +685,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     &state->list_view,
                     (sel == 1) ? VIEW_TOP_WRITERS : (sel == 2) ? VIEW_TOP_READERS : VIEW_ALL);
                 update_hidden_count_label(state);
+            }
+            return 0;
+        case IDC_COMBO_RANGE:
+            if (HIWORD(wp) == CBN_SELCHANGE) {
+                int sel = (int)SendMessageW(state->combo_range, CB_GETCURSEL, 0, 0);
+                state->range_min = (sel == 0) ? 1u : (sel == 2) ? 15u : 5u;
+                update_history_views(state);
             }
             return 0;
         case IDC_EDIT_FILTER:
@@ -553,14 +730,17 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDM_RET_1M:
             sampler_set_retention(state->sampler, 1);
             update_status_and_menus(hwnd, state);
+            update_history_views(state);
             return 0;
         case IDM_RET_5M:
             sampler_set_retention(state->sampler, 5);
             update_status_and_menus(hwnd, state);
+            update_history_views(state);
             return 0;
         case IDM_RET_15M:
             sampler_set_retention(state->sampler, 15);
             update_status_and_menus(hwnd, state);
+            update_history_views(state);
             return 0;
         case IDM_VIEW_REFRESH:
             sampler_request_rebaseline(state->sampler);
@@ -618,6 +798,10 @@ int WINAPI wWinMain(HINSTANCE instance,
         return 1;
     }
 
+    if (!chart_register_class(instance)) {
+        return 1;
+    }
+
     WNDCLASSEXW wc = {0};
     wc.cbSize        = sizeof(wc);
     wc.style         = CS_HREDRAW | CS_VREDRAW;
@@ -644,8 +828,8 @@ int WINAPI wWinMain(HINSTANCE instance,
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT,
         CW_USEDEFAULT,
-        (int)scale_for_dpi(1200, sys_dpi),
-        (int)scale_for_dpi(720, sys_dpi),
+        (int)scale_for_dpi(1280, sys_dpi),
+        (int)scale_for_dpi(780, sys_dpi),
         NULL,
         NULL,
         instance,
