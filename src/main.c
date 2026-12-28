@@ -7,6 +7,7 @@
 #include "core/sampler.h"
 #include "core/snapshot.h"
 #include "core/stats.h"
+#include "export/csv.h"
 #include "resource.h"
 #include "ui/chart.h"
 #include "ui/details_pane.h"
@@ -665,6 +666,21 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDM_FILE_EXIT:
             DestroyWindow(hwnd);
             return 0;
+        case IDM_FILE_EXPORT: {
+            Snapshot **snaps = NULL;
+            size_t snap_count = 0;
+            if (sampler_copy_history(state->sampler, &snaps, &snap_count)) {
+                export_write_csv_with_prompts(
+                    hwnd,
+                    snaps,
+                    snap_count,
+                    (state->current_snap != NULL) ? &state->current_snap->disks : NULL);
+                ring_free_copied(snaps, snap_count);
+            } else {
+                MessageBoxW(hwnd, L"Unable to copy session history for export.", WIDE(DISKPULSE_NAME), MB_OK | MB_ICONERROR);
+            }
+            return 0;
+        }
         case IDC_BTN_START:
         case IDM_MON_START:
             handle_start_command(hwnd, state);
@@ -791,6 +807,9 @@ int WINAPI wWinMain(HINSTANCE instance,
     (void)prev_instance;
     (void)cmd_line;
 
+    HRESULT com_hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    BOOL com_init = SUCCEEDED(com_hr);
+
     INITCOMMONCONTROLSEX icc = {0};
     icc.dwSize = sizeof(icc);
     icc.dwICC  = ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES;
@@ -852,5 +871,9 @@ int WINAPI wWinMain(HINSTANCE instance,
             DispatchMessageW(&msg);
         }
     }
-    return (ret == -1) ? 1 : (int)msg.wParam;
+    int exit_code = (ret == -1) ? 1 : (int)msg.wParam;
+    if (com_init) {
+        CoUninitialize();
+    }
+    return exit_code;
 }

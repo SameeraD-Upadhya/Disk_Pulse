@@ -35,6 +35,7 @@ add_executable(DiskPulse WIN32
     src/ui/disk_panel.c
     src/ui/format.c
     src/ui/process_list.c
+    src/export/csv.c
     src/version.rc
 )
 
@@ -46,6 +47,9 @@ target_link_libraries(DiskPulse PRIVATE
     comctl32
     gdi32
     pdh
+    shell32
+    ole32
+    uuid
 )
 
 # Override MinGW's default-manifest.o so the linker merges exactly one RT_MANIFEST.

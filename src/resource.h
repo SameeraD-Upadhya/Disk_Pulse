@@ -18,6 +18,7 @@
 #define IDM_RET_5M            1011
 #define IDM_RET_15M           1012
 #define IDM_FOCUS_FILTER      1013
+#define IDM_FILE_EXPORT       1014
 
 #define IDC_ABOUT_TEXT        2001
 #define IDC_PROCESS_LIST      2002
