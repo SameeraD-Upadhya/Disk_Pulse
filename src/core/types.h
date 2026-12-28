@@ -27,11 +27,15 @@ typedef struct ProcessRow {
     WCHAR     name[MAX_PATH];
     DpStatus  status;
     DWORD     error;
+    WCHAR    *image_path;
+    DpStatus  image_path_status;
+    DWORD     image_path_error;
 } ProcessRow;
 
 DpMetric metric_ok(double value);
 DpMetric metric_unavailable(DpStatus status, DWORD error);
 BOOL     metric_read(const DpMetric *metric, double *out_value);
 BOOL     process_id_equal(ProcessId a, ProcessId b);
+void     process_row_destroy(ProcessRow *row);
 
 #endif

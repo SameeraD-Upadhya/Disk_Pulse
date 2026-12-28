@@ -1,5 +1,7 @@
 #include "core/types.h"
 
+#include <stdlib.h>
+
 DpMetric metric_ok(double value)
 {
     DpMetric m;
@@ -30,4 +32,13 @@ BOOL metric_read(const DpMetric *metric, double *out_value)
 BOOL process_id_equal(ProcessId a, ProcessId b)
 {
     return (a.pid == b.pid) && (a.creation_time == b.creation_time);
+}
+
+void process_row_destroy(ProcessRow *row)
+{
+    if (row == NULL) {
+        return;
+    }
+    free(row->image_path);
+    row->image_path = NULL;
 }

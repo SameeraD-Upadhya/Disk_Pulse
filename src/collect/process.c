@@ -21,6 +21,9 @@ void process_list_destroy(ProcessList *list)
     if (list == NULL) {
         return;
     }
+    for (size_t i = 0; i < list->count; ++i) {
+        process_row_destroy(&list->rows[i]);
+    }
     free(list->rows);
     list->rows     = NULL;
     list->count    = 0;
@@ -63,12 +66,67 @@ static DpStatus map_process_error(DWORD pid, DWORD err)
     return DP_STATUS_QUERY_FAILED;
 }
 
+static BOOL query_image_path(HANDLE proc,
+                             DWORD pid,
+                             WCHAR **path_buf,
+                             size_t *path_cap,
+                             ProcessRow *row,
+                             DWORD *out_oom_err)
+{
+    const size_t max_cap = 32768;
+
+    for (;;) {
+        DWORD len = (DWORD)(*path_cap);
+        if (QueryFullProcessImageNameW(proc, 0, *path_buf, &len)) {
+            size_t alloc_chars = (size_t)len + 1;
+            if (alloc_chars == 0 || alloc_chars > SIZE_MAX / sizeof(WCHAR)) {
+                *out_oom_err = ERROR_OUTOFMEMORY;
+                return FALSE;
+            }
+            WCHAR *copy = (WCHAR *)malloc(alloc_chars * sizeof(WCHAR));
+            if (copy == NULL) {
+                *out_oom_err = ERROR_OUTOFMEMORY;
+                return FALSE;
+            }
+            StringCchCopyW(copy, alloc_chars, *path_buf);
+            row->image_path        = copy;
+            row->image_path_status = DP_STATUS_OK;
+            row->image_path_error  = ERROR_SUCCESS;
+            return TRUE;
+        }
+
+        DWORD qerr = GetLastError();
+        if (qerr == ERROR_INSUFFICIENT_BUFFER && *path_cap < max_cap) {
+            size_t next_cap = (*path_cap <= max_cap / 2) ? (*path_cap * 2) : max_cap;
+            if (next_cap > SIZE_MAX / sizeof(WCHAR)) {
+                *out_oom_err = ERROR_OUTOFMEMORY;
+                return FALSE;
+            }
+            WCHAR *resized = (WCHAR *)realloc(*path_buf, next_cap * sizeof(WCHAR));
+            if (resized == NULL) {
+                *out_oom_err = ERROR_OUTOFMEMORY;
+                return FALSE;
+            }
+            *path_buf = resized;
+            *path_cap = next_cap;
+            continue;
+        }
+
+        row->image_path        = NULL;
+        row->image_path_status = map_process_error(pid, qerr);
+        row->image_path_error  = qerr;
+        return TRUE;
+    }
+}
+
 BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
 {
-    BOOL        ok   = FALSE;
-    DWORD       err  = ERROR_SUCCESS;
-    HANDLE      snap = INVALID_HANDLE_VALUE;
-    HANDLE      proc = NULL;
+    BOOL        ok       = FALSE;
+    DWORD       err      = ERROR_SUCCESS;
+    HANDLE      snap     = INVALID_HANDLE_VALUE;
+    HANDLE      proc     = NULL;
+    WCHAR      *path_buf = NULL;
+    size_t      path_cap = 1024;
     ProcessList tmp;
 
     process_list_init(&tmp);
@@ -77,6 +135,12 @@ BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
     }
     if (out_list == NULL) {
         err = ERROR_INVALID_PARAMETER;
+        goto cleanup;
+    }
+
+    path_buf = (WCHAR *)malloc(path_cap * sizeof(WCHAR));
+    if (path_buf == NULL) {
+        err = ERROR_OUTOFMEMORY;
         goto cleanup;
     }
 
@@ -110,8 +174,11 @@ BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
         proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
         if (proc == NULL) {
             DWORD open_err = GetLastError();
-            row.status = map_process_error(pe.th32ProcessID, open_err);
-            row.error  = open_err;
+            row.status            = map_process_error(pe.th32ProcessID, open_err);
+            row.error             = open_err;
+            row.image_path        = NULL;
+            row.image_path_status = row.status;
+            row.image_path_error  = row.error;
         } else {
             FILETIME ft_create = {0};
             FILETIME ft_exit   = {0};
@@ -124,6 +191,11 @@ BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
                 DWORD times_err = GetLastError();
                 row.status = map_process_error(pe.th32ProcessID, times_err);
                 row.error  = times_err;
+            }
+            DWORD oom_err = ERROR_SUCCESS;
+            if (!query_image_path(proc, pe.th32ProcessID, &path_buf, &path_cap, &row, &oom_err)) {
+                err = oom_err;
+                goto cleanup;
             }
             handle_close(&proc);
         }
@@ -143,6 +215,7 @@ BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
     ok = TRUE;
 
 cleanup:
+    free(path_buf);
     handle_close(&proc);
     handle_close(&snap);
     process_list_destroy(&tmp);
