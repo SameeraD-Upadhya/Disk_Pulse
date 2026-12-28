@@ -2,10 +2,8 @@
 #include <commctrl.h>
 #include <stdlib.h>
 #include <strsafe.h>
-#include "collect/disk.h"
-#include "collect/process.h"
-#include "core/clock.h"
-#include "core/rates.h"
+#include "core/sampler.h"
+#include "core/snapshot.h"
 #include "resource.h"
 #include "ui/disk_panel.h"
 #include "ui/process_list.h"
@@ -14,21 +12,19 @@
 #define WIDE_HELPER(s) L##s
 #define WIDE(s)        WIDE_HELPER(s)
 
-static const WCHAR    MAIN_WINDOW_CLASS[] = L"DiskPulseMainWindow";
-static const LONG     MIN_WIDTH_96DPI     = 640;
-static const LONG     MIN_HEIGHT_96DPI    = 420;
-static const UINT_PTR IDT_REFRESH_TIMER   = 1;
-static const UINT     REFRESH_INTERVAL_MS = 2000;
+#define WM_APP_SNAPSHOT (WM_APP + 1)
+
+static const WCHAR MAIN_WINDOW_CLASS[] = L"DiskPulseMainWindow";
+static const LONG  MIN_WIDTH_96DPI     = 720;
+static const LONG  MIN_HEIGHT_96DPI    = 480;
 
 typedef struct MainWindowState {
-    ProcessList     processes;
+    Sampler        *sampler;
+    Snapshot       *current_snap;
     ProcessListView list_view;
     HWND            process_label;
-    DiskCollector  *disk_collector;
-    DiskList        disks;
     DiskPanel       disk_panel;
-    MonoClock       clock;
-    RateTable      *rates;
+    HWND            status_bar;
     UINT            dpi;
     HFONT           ui_font;
 } MainWindowState;
@@ -46,6 +42,69 @@ static HFONT create_ui_font_for_dpi(UINT dpi)
         return NULL;
     }
     return CreateFontIndirectW(&ncm.lfMessageFont);
+}
+
+static void update_status_bar_parts(HWND sb, int width, UINT dpi)
+{
+    if (sb == NULL) {
+        return;
+    }
+    int p0 = (int)scale_for_dpi(160, dpi);
+    int p1 = p0 + (int)scale_for_dpi(160, dpi);
+    int p2 = p1 + (int)scale_for_dpi(150, dpi);
+    int parts[4] = { p0, p1, p2, -1 };
+    if (width < p2 + 120) {
+        parts[0] = width / 4;
+        parts[1] = width / 2;
+        parts[2] = (width * 3) / 4;
+        parts[3] = -1;
+    }
+    SendMessageW(sb, SB_SETPARTS, 4, (LPARAM)parts);
+}
+
+static void update_status_and_menus(HWND hwnd, MainWindowState *state)
+{
+    if (state == NULL || state->sampler == NULL) {
+        return;
+    }
+    SamplerStatus st;
+    sampler_get_status(state->sampler, &st);
+
+    if (state->status_bar != NULL) {
+        WCHAR buf[128];
+        if (st.overload_paused) {
+            StringCchCopyW(buf, 128, L"Paused (overload)");
+        } else {
+            StringCchPrintfW(buf, 128, L"State: %s", state_label(st.state));
+        }
+        SendMessageW(state->status_bar, SB_SETTEXTW, 0, (LPARAM)buf);
+
+        StringCchPrintfW(buf, 128, L"Duration: %.1f ms", st.last_duration_ms);
+        SendMessageW(state->status_bar, SB_SETTEXTW, 1, (LPARAM)buf);
+
+        StringCchPrintfW(buf, 128, L"Samples: %llu", (unsigned long long)st.sample_count);
+        SendMessageW(state->status_bar, SB_SETTEXTW, 2, (LPARAM)buf);
+
+        StringCchPrintfW(buf, 128, L"Dropped: %llu", (unsigned long long)st.dropped_display_count);
+        SendMessageW(state->status_bar, SB_SETTEXTW, 3, (LPARAM)buf);
+    }
+
+    HMENU menu = GetMenu(hwnd);
+    if (menu != NULL) {
+        BOOL can_start = (st.state == STATE_IDLE || st.state == STATE_STOPPED);
+        BOOL can_pause = (st.state == STATE_MONITORING || st.state == STATE_PAUSED);
+        BOOL can_stop  = (st.state == STATE_MONITORING || st.state == STATE_PAUSED);
+        EnableMenuItem(menu, IDM_MON_START, MF_BYCOMMAND | (can_start ? MF_ENABLED : MF_GRAYED));
+        EnableMenuItem(menu, IDM_MON_PAUSE_RESUME, MF_BYCOMMAND | (can_pause ? MF_ENABLED : MF_GRAYED));
+        EnableMenuItem(menu, IDM_MON_STOP, MF_BYCOMMAND | (can_stop ? MF_ENABLED : MF_GRAYED));
+
+        CheckMenuItem(menu, IDM_INT_1S, MF_BYCOMMAND | ((st.interval_sec == 1) ? MF_CHECKED : MF_UNCHECKED));
+        CheckMenuItem(menu, IDM_INT_2S, MF_BYCOMMAND | ((st.interval_sec == 2) ? MF_CHECKED : MF_UNCHECKED));
+        CheckMenuItem(menu, IDM_INT_5S, MF_BYCOMMAND | ((st.interval_sec == 5) ? MF_CHECKED : MF_UNCHECKED));
+        CheckMenuItem(menu, IDM_RET_1M, MF_BYCOMMAND | ((st.retention_min == 1) ? MF_CHECKED : MF_UNCHECKED));
+        CheckMenuItem(menu, IDM_RET_5M, MF_BYCOMMAND | ((st.retention_min == 5) ? MF_CHECKED : MF_UNCHECKED));
+        CheckMenuItem(menu, IDM_RET_15M, MF_BYCOMMAND | ((st.retention_min == 15) ? MF_CHECKED : MF_UNCHECKED));
+    }
 }
 
 static void apply_dpi(MainWindowState *state, UINT dpi)
@@ -72,13 +131,24 @@ static void apply_dpi(MainWindowState *state, UINT dpi)
 static void layout_main_window(MainWindowState *state, int width, int height)
 {
     UINT dpi = (state->dpi != 0) ? state->dpi : USER_DEFAULT_SCREEN_DPI;
+
+    int sb_h = 0;
+    if (state->status_bar != NULL) {
+        SendMessageW(state->status_bar, WM_SIZE, 0, 0);
+        RECT sb_rc = {0};
+        GetWindowRect(state->status_bar, &sb_rc);
+        sb_h = sb_rc.bottom - sb_rc.top;
+        update_status_bar_parts(state->status_bar, width, dpi);
+    }
+
+    int usable_h = (height > sb_h) ? (height - sb_h) : 0;
     int disk_min_h = (int)scale_for_dpi(140, dpi);
-    int disk_h = (height * 28) / 100;
+    int disk_h = (usable_h * 28) / 100;
     if (disk_h < disk_min_h) {
         disk_h = disk_min_h;
     }
-    if (disk_h > height / 2) {
-        disk_h = height / 2;
+    if (disk_h > usable_h / 2) {
+        disk_h = usable_h / 2;
     }
 
     int label_h = (int)scale_for_dpi(22, dpi);
@@ -86,7 +156,7 @@ static void layout_main_window(MainWindowState *state, int width, int height)
 
     int proc_y = disk_h;
     if (state->process_label != NULL) {
-        int lh = (proc_y + label_h <= height) ? label_h : (height - proc_y);
+        int lh = (proc_y + label_h <= usable_h) ? label_h : (usable_h - proc_y);
         MoveWindow(state->process_label, 0, proc_y, width, (lh > 0) ? lh : 0, TRUE);
         proc_y += (lh > 0) ? lh : 0;
     }
@@ -95,42 +165,40 @@ static void layout_main_window(MainWindowState *state, int width, int height)
         0,
         proc_y,
         width,
-        (height > proc_y) ? (height - proc_y) : 0);
+        (usable_h > proc_y) ? (usable_h - proc_y) : 0);
 }
 
-static void refresh_all(HWND hwnd, MainWindowState *state, BOOL show_errors)
+static void handle_start_command(HWND hwnd, MainWindowState *state)
 {
-    ProcessList fresh_procs;
-    process_list_init(&fresh_procs);
+    SamplerStatus st;
+    sampler_get_status(state->sampler, &st);
 
-    DWORD err = ERROR_SUCCESS;
-    if (collect_processes(&fresh_procs, &err)) {
-        rates_update(state->rates, fresh_procs.rows, fresh_procs.count);
-        process_list_view_set_data(&state->list_view, NULL);
-        process_list_destroy(&state->processes);
-        state->processes = fresh_procs;
-        process_list_view_set_data(&state->list_view, &state->processes);
-    } else if (show_errors) {
-        WCHAR text[128];
-        StringCchPrintfW(
-            text,
-            128,
-            L"Unable to enumerate processes (error %lu).",
-            (unsigned long)err);
-        MessageBoxW(hwnd, text, WIDE(DISKPULSE_NAME), MB_OK | MB_ICONWARNING);
-    }
-
-    if (state->disk_collector != NULL) {
-        DiskList fresh_disks;
-        disk_list_init(&fresh_disks);
-        DWORD disk_err = ERROR_SUCCESS;
-        if (disk_collector_collect(state->disk_collector, &fresh_disks, &disk_err)) {
-            disk_panel_set_data(&state->disk_panel, NULL);
-            disk_list_destroy(&state->disks);
-            state->disks = fresh_disks;
-            disk_panel_set_data(&state->disk_panel, &state->disks);
+    BOOL clear = FALSE;
+    if (st.state == STATE_STOPPED && st.history_count > 0) {
+        int answer = MessageBoxW(
+            hwnd,
+            L"Starting a new session will clear the existing history. Continue?",
+            WIDE(DISKPULSE_NAME),
+            MB_YESNO | MB_ICONQUESTION);
+        if (answer != IDYES) {
+            return;
         }
+        clear = TRUE;
     }
+    sampler_start(state->sampler, clear);
+    update_status_and_menus(hwnd, state);
+}
+
+static void handle_pause_resume_command(HWND hwnd, MainWindowState *state)
+{
+    SamplerStatus st;
+    sampler_get_status(state->sampler, &st);
+    if (st.state == STATE_MONITORING) {
+        sampler_pause(state->sampler);
+    } else if (st.state == STATE_PAUSED) {
+        sampler_resume(state->sampler);
+    }
+    update_status_and_menus(hwnd, state);
 }
 
 static INT_PTR CALLBACK about_dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
@@ -161,20 +229,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (state == NULL) {
             return -1;
         }
-        process_list_init(&state->processes);
-        disk_list_init(&state->disks);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)state);
-
-        if (!clock_init(&state->clock)) {
-            return -1;
-        }
-        state->rates = rates_create(&state->clock);
-        if (state->rates == NULL) {
-            return -1;
-        }
-
-        DWORD pdh_err = ERROR_SUCCESS;
-        state->disk_collector = disk_collector_create(&pdh_err);
 
         if (!disk_panel_create(&state->disk_panel, hwnd, cs->hInstance, IDC_DISK_LABEL, IDC_DISK_LIST)) {
             return -1;
@@ -185,10 +240,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             L"STATIC",
             L"Process-accounted I/O (separate from physical-disk activity)",
             WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE,
-            0,
-            0,
-            0,
-            0,
+            0, 0, 0, 0,
             hwnd,
             (HMENU)(INT_PTR)IDC_PROCESS_LABEL,
             cs->hInstance,
@@ -198,20 +250,49 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return -1;
         }
 
+        state->status_bar = CreateWindowExW(
+            0,
+            STATUSCLASSNAMEW,
+            L"",
+            WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
+            0, 0, 0, 0,
+            hwnd,
+            (HMENU)(INT_PTR)IDC_STATUS_BAR,
+            cs->hInstance,
+            NULL);
+
         UINT dpi = GetDpiForWindow(hwnd);
         if (dpi == 0) {
             dpi = USER_DEFAULT_SCREEN_DPI;
         }
         apply_dpi(state, dpi);
 
-        refresh_all(hwnd, state, TRUE);
-        SetTimer(hwnd, IDT_REFRESH_TIMER, REFRESH_INTERVAL_MS, NULL);
+        state->sampler = sampler_create(hwnd, WM_APP_SNAPSHOT);
+        if (state->sampler == NULL) {
+            MessageBoxW(hwnd, L"Failed to initialize sampling engine.", WIDE(DISKPULSE_NAME), MB_OK | MB_ICONERROR);
+            return -1;
+        }
 
         RECT rc = {0};
         GetClientRect(hwnd, &rc);
         layout_main_window(state, rc.right - rc.left, rc.bottom - rc.top);
+        update_status_and_menus(hwnd, state);
         return 0;
     }
+    case WM_APP_SNAPSHOT:
+        if (state != NULL && state->sampler != NULL) {
+            Snapshot *snap = sampler_take_latest(state->sampler);
+            if (snap != NULL) {
+                process_list_view_set_data(&state->list_view, NULL);
+                disk_panel_set_data(&state->disk_panel, NULL);
+                snapshot_destroy(state->current_snap);
+                state->current_snap = snap;
+                process_list_view_set_data(&state->list_view, &snap->processes);
+                disk_panel_set_data(&state->disk_panel, &snap->disks);
+            }
+            update_status_and_menus(hwnd, state);
+        }
+        return 0;
     case WM_GETMINMAXINFO: {
         MINMAXINFO *mmi = (MINMAXINFO *)lp;
         UINT dpi = GetDpiForWindow(hwnd);
@@ -251,21 +332,50 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
         }
         return DefWindowProcW(hwnd, msg, wp, lp);
-    case WM_TIMER:
-        if (wp == IDT_REFRESH_TIMER && state != NULL) {
-            refresh_all(hwnd, state, FALSE);
-            return 0;
-        }
-        return DefWindowProcW(hwnd, msg, wp, lp);
     case WM_COMMAND:
+        if (state == NULL) {
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
         switch (LOWORD(wp)) {
         case IDM_FILE_EXIT:
             DestroyWindow(hwnd);
             return 0;
+        case IDM_MON_START:
+            handle_start_command(hwnd, state);
+            return 0;
+        case IDM_MON_PAUSE_RESUME:
+            handle_pause_resume_command(hwnd, state);
+            return 0;
+        case IDM_MON_STOP:
+            sampler_stop(state->sampler);
+            update_status_and_menus(hwnd, state);
+            return 0;
+        case IDM_INT_1S:
+            sampler_set_interval(state->sampler, 1);
+            update_status_and_menus(hwnd, state);
+            return 0;
+        case IDM_INT_2S:
+            sampler_set_interval(state->sampler, 2);
+            update_status_and_menus(hwnd, state);
+            return 0;
+        case IDM_INT_5S:
+            sampler_set_interval(state->sampler, 5);
+            update_status_and_menus(hwnd, state);
+            return 0;
+        case IDM_RET_1M:
+            sampler_set_retention(state->sampler, 1);
+            update_status_and_menus(hwnd, state);
+            return 0;
+        case IDM_RET_5M:
+            sampler_set_retention(state->sampler, 5);
+            update_status_and_menus(hwnd, state);
+            return 0;
+        case IDM_RET_15M:
+            sampler_set_retention(state->sampler, 15);
+            update_status_and_menus(hwnd, state);
+            return 0;
         case IDM_VIEW_REFRESH:
-            if (state != NULL) {
-                refresh_all(hwnd, state, TRUE);
-            }
+            sampler_request_rebaseline(state->sampler);
             return 0;
         case IDM_HELP_ABOUT:
             DialogBoxW(GetModuleHandleW(NULL),
@@ -277,17 +387,20 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
     case WM_DESTROY:
-        KillTimer(hwnd, IDT_REFRESH_TIMER);
+        if (state != NULL && state->sampler != NULL) {
+            sampler_destroy(state->sampler);
+            state->sampler = NULL;
+        }
         PostQuitMessage(0);
         return 0;
     case WM_NCDESTROY:
         if (state != NULL) {
-            disk_collector_destroy(state->disk_collector);
-            state->disk_collector = NULL;
-            disk_list_destroy(&state->disks);
-            rates_destroy(state->rates);
-            state->rates = NULL;
-            process_list_destroy(&state->processes);
+            sampler_destroy(state->sampler);
+            state->sampler = NULL;
+            process_list_view_set_data(&state->list_view, NULL);
+            disk_panel_set_data(&state->disk_panel, NULL);
+            snapshot_destroy(state->current_snap);
+            state->current_snap = NULL;
             if (state->ui_font != NULL) {
                 DeleteObject(state->ui_font);
                 state->ui_font = NULL;
@@ -311,7 +424,7 @@ int WINAPI wWinMain(HINSTANCE instance,
 
     INITCOMMONCONTROLSEX icc = {0};
     icc.dwSize = sizeof(icc);
-    icc.dwICC  = ICC_LISTVIEW_CLASSES;
+    icc.dwICC  = ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES;
     if (!InitCommonControlsEx(&icc)) {
         return 1;
     }
@@ -342,8 +455,8 @@ int WINAPI wWinMain(HINSTANCE instance,
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT,
         CW_USEDEFAULT,
-        (int)scale_for_dpi(1120, sys_dpi),
-        (int)scale_for_dpi(640, sys_dpi),
+        (int)scale_for_dpi(1160, sys_dpi),
+        (int)scale_for_dpi(700, sys_dpi),
         NULL,
         NULL,
         instance,

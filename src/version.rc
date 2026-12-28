@@ -39,6 +39,25 @@ BEGIN
     BEGIN
         MENUITEM "E&xit\tAlt+F4", IDM_FILE_EXIT
     END
+    POPUP "&Monitor"
+    BEGIN
+        MENUITEM "&Start\tF9", IDM_MON_START
+        MENUITEM "&Pause / Resume\tCtrl+P", IDM_MON_PAUSE_RESUME
+        MENUITEM "S&top", IDM_MON_STOP
+        MENUITEM SEPARATOR
+        POPUP "&Interval"
+        BEGIN
+            MENUITEM "&1 s", IDM_INT_1S
+            MENUITEM "&2 s", IDM_INT_2S
+            MENUITEM "&5 s", IDM_INT_5S
+        END
+        POPUP "&Retention"
+        BEGIN
+            MENUITEM "&1 min", IDM_RET_1M
+            MENUITEM "&5 min", IDM_RET_5M
+            MENUITEM "1&5 min", IDM_RET_15M
+        END
+    END
     POPUP "&View"
     BEGIN
         MENUITEM "&Refresh\tF5", IDM_VIEW_REFRESH
