@@ -1,11 +1,13 @@
 #ifndef DISKPULSE_RESOURCE_H
 #define DISKPULSE_RESOURCE_H
 
-#define IDR_MAIN_MENU   101
-#define IDD_ABOUT       102
+#define IDR_MAIN_MENU    101
+#define IDD_ABOUT        102
+#define IDR_MAIN_ACCEL   103
 
-#define IDM_FILE_EXIT   1001
-#define IDM_HELP_ABOUT  1002
+#define IDM_FILE_EXIT    1001
+#define IDM_HELP_ABOUT   1002
+#define IDM_VIEW_REFRESH 1003
 
 #define IDC_ABOUT_TEXT   2001
 #define IDC_PROCESS_LIST 2002

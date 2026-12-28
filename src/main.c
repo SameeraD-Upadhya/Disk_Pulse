@@ -24,6 +24,28 @@ static LONG scale_for_dpi(LONG px, UINT dpi)
     return MulDiv(px, (int)dpi, USER_DEFAULT_SCREEN_DPI);
 }
 
+static void refresh_processes(HWND hwnd, MainWindowState *state)
+{
+    ProcessList fresh;
+    process_list_init(&fresh);
+
+    DWORD err = ERROR_SUCCESS;
+    if (collect_processes(&fresh, &err)) {
+        process_list_view_set_data(&state->list_view, NULL);
+        process_list_destroy(&state->processes);
+        state->processes = fresh;
+        process_list_view_set_data(&state->list_view, &state->processes);
+    } else {
+        WCHAR text[128];
+        StringCchPrintfW(
+            text,
+            128,
+            L"Unable to enumerate processes (error %lu).",
+            (unsigned long)err);
+        MessageBoxW(hwnd, text, WIDE(DISKPULSE_NAME), MB_OK | MB_ICONWARNING);
+    }
+}
+
 static INT_PTR CALLBACK about_dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     (void)lp;
@@ -59,18 +81,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return -1;
         }
 
-        DWORD err = ERROR_SUCCESS;
-        if (collect_processes(&state->processes, &err)) {
-            process_list_view_set_data(&state->list_view, &state->processes);
-        } else {
-            WCHAR text[128];
-            StringCchPrintfW(
-                text,
-                128,
-                L"Unable to enumerate processes (error %lu).",
-                (unsigned long)err);
-            MessageBoxW(hwnd, text, WIDE(DISKPULSE_NAME), MB_OK | MB_ICONWARNING);
-        }
+        refresh_processes(hwnd, state);
 
         RECT rc = {0};
         GetClientRect(hwnd, &rc);
@@ -101,6 +112,11 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         switch (LOWORD(wp)) {
         case IDM_FILE_EXIT:
             DestroyWindow(hwnd);
+            return 0;
+        case IDM_VIEW_REFRESH:
+            if (state != NULL) {
+                refresh_processes(hwnd, state);
+            }
             return 0;
         case IDM_HELP_ABOUT:
             DialogBoxW(GetModuleHandleW(NULL),
@@ -175,11 +191,15 @@ int WINAPI wWinMain(HINSTANCE instance,
     ShowWindow(hwnd, show_cmd);
     UpdateWindow(hwnd);
 
+    HACCEL accel = LoadAcceleratorsW(instance, MAKEINTRESOURCEW(IDR_MAIN_ACCEL));
+
     MSG msg;
     BOOL ret;
     while ((ret = GetMessageW(&msg, NULL, 0, 0)) > 0) {
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
+        if (accel == NULL || !TranslateAcceleratorW(hwnd, accel, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
     }
     return (ret == -1) ? 1 : (int)msg.wParam;
 }
