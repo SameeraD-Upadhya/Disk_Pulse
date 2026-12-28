@@ -7,21 +7,27 @@
 enum {
     COL_NAME = 0,
     COL_PID,
+    COL_READ_RATE,
+    COL_WRITE_RATE,
     COL_STATUS,
     COL_IMAGE_PATH,
     COL_COUNT
 };
 
 static const int COL_WIDTHS_96DPI[COL_COUNT] = {
-    220,
-    80,
-    240,
-    420
+    180,
+    65,
+    110,
+    110,
+    210,
+    360
 };
 
 static const WCHAR *const COL_TITLES[COL_COUNT] = {
     L"Process",
     L"PID",
+    L"Read Rate",
+    L"Write Rate",
     L"Status",
     L"Image Path"
 };
@@ -29,9 +35,44 @@ static const WCHAR *const COL_TITLES[COL_COUNT] = {
 static const int COL_FORMATS[COL_COUNT] = {
     LVCFMT_LEFT,
     LVCFMT_RIGHT,
+    LVCFMT_RIGHT,
+    LVCFMT_RIGHT,
     LVCFMT_LEFT,
     LVCFMT_LEFT
 };
+
+static void format_metric_status_short(DpStatus status, WCHAR *buf, size_t len)
+{
+    switch (status) {
+    case DP_STATUS_WAITING:
+        StringCchCopyW(buf, len, L"Waiting");
+        break;
+    case DP_STATUS_ACCESS_DENIED:
+        StringCchCopyW(buf, len, L"unavailable: access denied");
+        break;
+    case DP_STATUS_EXITED:
+        StringCchCopyW(buf, len, L"unavailable: exited");
+        break;
+    case DP_STATUS_QUERY_FAILED:
+    default:
+        StringCchCopyW(buf, len, L"unavailable: query failed");
+        break;
+    }
+}
+
+static void format_byte_rate_metric(const DpMetric *metric, WCHAR *buf, size_t len)
+{
+    double val = 0.0;
+    if (metric_read(metric, &val)) {
+        if (val == 0.0) {
+            StringCchCopyW(buf, len, L"0 B/s");
+        } else {
+            StringCchPrintfW(buf, len, L"%.1f B/s", val);
+        }
+    } else {
+        format_metric_status_short(metric->status, buf, len);
+    }
+}
 
 static void format_status(DpStatus status, DWORD error, WCHAR *buf, size_t len)
 {
@@ -189,6 +230,12 @@ BOOL process_list_view_on_notify(ProcessListView *view, const NMHDR *nmhdr)
         break;
     case COL_PID:
         StringCchPrintfW(text, max_len, L"%lu", (unsigned long)row->id.pid);
+        break;
+    case COL_READ_RATE:
+        format_byte_rate_metric(&row->read_bytes_per_sec, text, max_len);
+        break;
+    case COL_WRITE_RATE:
+        format_byte_rate_metric(&row->write_bytes_per_sec, text, max_len);
         break;
     case COL_STATUS:
         format_status(row->status, row->error, text, max_len);
