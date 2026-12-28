@@ -26,6 +26,7 @@ add_executable(DiskPulse WIN32
     src/core/sampler.c
     src/core/snapshot.c
     src/core/state.c
+    src/core/stats.c
     src/core/types.c
     src/collect/disk.c
     src/collect/process.c
