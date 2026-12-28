@@ -173,6 +173,8 @@ BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
         row.error               = ERROR_SUCCESS;
         row.read_bytes_per_sec  = metric_unavailable(DP_STATUS_WAITING, ERROR_SUCCESS);
         row.write_bytes_per_sec = metric_unavailable(DP_STATUS_WAITING, ERROR_SUCCESS);
+        row.read_ops_per_sec    = metric_unavailable(DP_STATUS_WAITING, ERROR_SUCCESS);
+        row.write_ops_per_sec   = metric_unavailable(DP_STATUS_WAITING, ERROR_SUCCESS);
 
         proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
         if (proc == NULL) {
@@ -186,6 +188,8 @@ BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
             row.io.error            = row.error;
             row.read_bytes_per_sec  = metric_unavailable(row.status, row.error);
             row.write_bytes_per_sec = metric_unavailable(row.status, row.error);
+            row.read_ops_per_sec    = metric_unavailable(row.status, row.error);
+            row.write_ops_per_sec   = metric_unavailable(row.status, row.error);
         } else {
             FILETIME ft_create = {0};
             FILETIME ft_exit   = {0};
@@ -200,6 +204,8 @@ BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
                 row.error               = times_err;
                 row.read_bytes_per_sec  = metric_unavailable(row.status, row.error);
                 row.write_bytes_per_sec = metric_unavailable(row.status, row.error);
+                row.read_ops_per_sec    = metric_unavailable(row.status, row.error);
+                row.write_ops_per_sec   = metric_unavailable(row.status, row.error);
             }
             IO_COUNTERS ioc = {0};
             if (GetProcessIoCounters(proc, &ioc)) {
@@ -218,6 +224,8 @@ BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
                 row.io.error            = io_err;
                 row.read_bytes_per_sec  = metric_unavailable(row.io.status, row.io.error);
                 row.write_bytes_per_sec = metric_unavailable(row.io.status, row.io.error);
+                row.read_ops_per_sec    = metric_unavailable(row.io.status, row.io.error);
+                row.write_ops_per_sec   = metric_unavailable(row.io.status, row.io.error);
             }
             DWORD oom_err = ERROR_SUCCESS;
             if (!query_image_path(proc, pe.th32ProcessID, &path_buf, &path_cap, &row, &oom_err)) {

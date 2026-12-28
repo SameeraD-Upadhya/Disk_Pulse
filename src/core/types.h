@@ -45,6 +45,8 @@ typedef struct ProcessRow {
     LONGLONG          sample_qpc;
     DpMetric          read_bytes_per_sec;
     DpMetric          write_bytes_per_sec;
+    DpMetric          read_ops_per_sec;
+    DpMetric          write_ops_per_sec;
 } ProcessRow;
 
 DpMetric metric_ok(double value);
