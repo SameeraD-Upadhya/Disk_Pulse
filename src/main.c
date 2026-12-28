@@ -17,11 +17,42 @@ static const LONG  MIN_HEIGHT_96DPI    = 420;
 typedef struct MainWindowState {
     ProcessList     processes;
     ProcessListView list_view;
+    UINT            dpi;
+    HFONT           ui_font;
 } MainWindowState;
 
 static LONG scale_for_dpi(LONG px, UINT dpi)
 {
     return MulDiv(px, (int)dpi, USER_DEFAULT_SCREEN_DPI);
+}
+
+static HFONT create_ui_font_for_dpi(UINT dpi)
+{
+    NONCLIENTMETRICSW ncm = {0};
+    ncm.cbSize = sizeof(ncm);
+    if (!SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi)) {
+        return NULL;
+    }
+    return CreateFontIndirectW(&ncm.lfMessageFont);
+}
+
+static void apply_dpi(MainWindowState *state, UINT dpi)
+{
+    if (dpi == 0) {
+        dpi = USER_DEFAULT_SCREEN_DPI;
+    }
+    HFONT new_font = create_ui_font_for_dpi(dpi);
+    process_list_view_apply_dpi(
+        &state->list_view,
+        (new_font != NULL) ? new_font : state->ui_font,
+        dpi);
+    if (new_font != NULL) {
+        if (state->ui_font != NULL) {
+            DeleteObject(state->ui_font);
+        }
+        state->ui_font = new_font;
+    }
+    state->dpi = dpi;
 }
 
 static void refresh_processes(HWND hwnd, MainWindowState *state)
@@ -81,6 +112,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return -1;
         }
 
+        UINT dpi = GetDpiForWindow(hwnd);
+        if (dpi == 0) {
+            dpi = USER_DEFAULT_SCREEN_DPI;
+        }
+        apply_dpi(state, dpi);
+
         refresh_processes(hwnd, state);
 
         RECT rc = {0};
@@ -101,6 +138,21 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_SIZE:
         if (state != NULL) {
             process_list_view_resize(&state->list_view, 0, 0, LOWORD(lp), HIWORD(lp));
+        }
+        return 0;
+    case WM_DPICHANGED:
+        if (state != NULL) {
+            UINT new_dpi = HIWORD(wp);
+            const RECT *suggested = (const RECT *)lp;
+            apply_dpi(state, new_dpi);
+            SetWindowPos(
+                hwnd,
+                NULL,
+                suggested->left,
+                suggested->top,
+                suggested->right - suggested->left,
+                suggested->bottom - suggested->top,
+                SWP_NOZORDER | SWP_NOACTIVATE);
         }
         return 0;
     case WM_NOTIFY:
@@ -133,6 +185,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_NCDESTROY:
         if (state != NULL) {
             process_list_destroy(&state->processes);
+            if (state->ui_font != NULL) {
+                DeleteObject(state->ui_font);
+                state->ui_font = NULL;
+            }
             free(state);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         }
@@ -171,6 +227,11 @@ int WINAPI wWinMain(HINSTANCE instance,
         return 1;
     }
 
+    UINT sys_dpi = GetDpiForSystem();
+    if (sys_dpi == 0) {
+        sys_dpi = USER_DEFAULT_SCREEN_DPI;
+    }
+
     HWND hwnd = CreateWindowExW(
         0,
         MAIN_WINDOW_CLASS,
@@ -178,8 +239,8 @@ int WINAPI wWinMain(HINSTANCE instance,
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT,
         CW_USEDEFAULT,
-        960,
-        640,
+        (int)scale_for_dpi(960, sys_dpi),
+        (int)scale_for_dpi(640, sys_dpi),
         NULL,
         NULL,
         instance,

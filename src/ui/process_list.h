@@ -15,6 +15,7 @@ BOOL process_list_view_create(ProcessListView *view,
                               int control_id);
 void process_list_view_set_data(ProcessListView *view, const ProcessList *list);
 void process_list_view_resize(ProcessListView *view, int x, int y, int w, int h);
+void process_list_view_apply_dpi(ProcessListView *view, HFONT font, UINT dpi);
 BOOL process_list_view_on_notify(ProcessListView *view, const NMHDR *nmhdr);
 
 #endif

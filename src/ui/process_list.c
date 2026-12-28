@@ -139,6 +139,23 @@ void process_list_view_resize(ProcessListView *view, int x, int y, int w, int h)
     MoveWindow(view->hwnd, x, y, w, h, TRUE);
 }
 
+void process_list_view_apply_dpi(ProcessListView *view, HFONT font, UINT dpi)
+{
+    if (view == NULL || view->hwnd == NULL) {
+        return;
+    }
+    if (dpi == 0) {
+        dpi = USER_DEFAULT_SCREEN_DPI;
+    }
+    if (font != NULL) {
+        SendMessageW(view->hwnd, WM_SETFONT, (WPARAM)font, MAKELPARAM(TRUE, 0));
+    }
+    for (int col = 0; col < COL_COUNT; ++col) {
+        int scaled = MulDiv(COL_WIDTHS_96DPI[col], (int)dpi, USER_DEFAULT_SCREEN_DPI);
+        ListView_SetColumnWidth(view->hwnd, col, scaled);
+    }
+}
+
 BOOL process_list_view_on_notify(ProcessListView *view, const NMHDR *nmhdr)
 {
     if (view == NULL || nmhdr == NULL || view->hwnd == NULL) {

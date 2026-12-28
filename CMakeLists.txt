@@ -32,6 +32,7 @@ target_include_directories(DiskPulse PRIVATE
 
 target_link_libraries(DiskPulse PRIVATE
     comctl32
+    gdi32
 )
 
 # Override MinGW's default-manifest.o so the linker merges exactly one RT_MANIFEST.
