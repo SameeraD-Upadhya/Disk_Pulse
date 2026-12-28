@@ -22,14 +22,26 @@ typedef struct ProcessId {
     ULONGLONG creation_time;
 } ProcessId;
 
-typedef struct ProcessRow {
-    ProcessId id;
-    WCHAR     name[MAX_PATH];
+typedef struct ProcessIoCounters {
+    ULONGLONG read_ops;
+    ULONGLONG write_ops;
+    ULONGLONG other_ops;
+    ULONGLONG read_bytes;
+    ULONGLONG write_bytes;
+    ULONGLONG other_bytes;
     DpStatus  status;
     DWORD     error;
-    WCHAR    *image_path;
-    DpStatus  image_path_status;
-    DWORD     image_path_error;
+} ProcessIoCounters;
+
+typedef struct ProcessRow {
+    ProcessId         id;
+    WCHAR             name[MAX_PATH];
+    DpStatus          status;
+    DWORD             error;
+    WCHAR            *image_path;
+    DpStatus          image_path_status;
+    DWORD             image_path_error;
+    ProcessIoCounters io;
 } ProcessRow;
 
 DpMetric metric_ok(double value);

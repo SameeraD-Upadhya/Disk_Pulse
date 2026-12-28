@@ -179,6 +179,8 @@ BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
             row.image_path        = NULL;
             row.image_path_status = row.status;
             row.image_path_error  = row.error;
+            row.io.status         = row.status;
+            row.io.error          = row.error;
         } else {
             FILETIME ft_create = {0};
             FILETIME ft_exit   = {0};
@@ -191,6 +193,21 @@ BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
                 DWORD times_err = GetLastError();
                 row.status = map_process_error(pe.th32ProcessID, times_err);
                 row.error  = times_err;
+            }
+            IO_COUNTERS ioc = {0};
+            if (GetProcessIoCounters(proc, &ioc)) {
+                row.io.read_ops    = ioc.ReadOperationCount;
+                row.io.write_ops   = ioc.WriteOperationCount;
+                row.io.other_ops   = ioc.OtherOperationCount;
+                row.io.read_bytes  = ioc.ReadTransferCount;
+                row.io.write_bytes = ioc.WriteTransferCount;
+                row.io.other_bytes = ioc.OtherTransferCount;
+                row.io.status      = DP_STATUS_OK;
+                row.io.error       = ERROR_SUCCESS;
+            } else {
+                DWORD io_err = GetLastError();
+                row.io.status = map_process_error(pe.th32ProcessID, io_err);
+                row.io.error  = io_err;
             }
             DWORD oom_err = ERROR_SUCCESS;
             if (!query_image_path(proc, pe.th32ProcessID, &path_buf, &path_cap, &row, &oom_err)) {
