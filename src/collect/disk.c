@@ -376,13 +376,16 @@ BOOL disk_collector_collect(DiskCollector *collector,
     }
 
     BOOL was_primed = collector->primed;
+    DWORD counter_read_err[DISK_CTR_COUNT];
     for (int c = 0; c < DISK_CTR_COUNT; ++c) {
+        counter_read_err[c] = collector->counter_ok[c] ? ERROR_SUCCESS : collector->counter_err[c];
         if (!collector->counter_ok[c]) {
             continue;
         }
         DWORD count = 0;
         DWORD cst   = ERROR_SUCCESS;
         if (!read_counter_array(collector->counters[c], &items, &count, &cst)) {
+            counter_read_err[c] = cst;
             continue;
         }
         for (DWORD i = 0; i < count; ++i) {
@@ -401,6 +404,18 @@ BOOL disk_collector_collect(DiskCollector *collector,
         }
         free(items);
         items = NULL;
+    }
+
+    for (int c = 0; c < DISK_CTR_COUNT; ++c) {
+        if (counter_read_err[c] == ERROR_SUCCESS) {
+            continue;
+        }
+        for (size_t r = 0; r < tmp.count; ++r) {
+            DpMetric *target = disk_row_metric_ptr(&tmp.rows[r], c);
+            if (target != NULL) {
+                *target = metric_unavailable(DP_STATUS_QUERY_FAILED, counter_read_err[c]);
+            }
+        }
     }
 
     disk_list_destroy(out_list);
