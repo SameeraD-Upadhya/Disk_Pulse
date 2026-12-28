@@ -8,6 +8,7 @@ typedef struct RateBaseline {
     ProcessId         id;
     ProcessIoCounters io;
     LONGLONG          sample_qpc;
+    ULONGLONG         last_seen_gen;
 } RateBaseline;
 
 struct RateTable {
@@ -15,6 +16,7 @@ struct RateTable {
     RateBaseline *entries;
     size_t        count;
     size_t        capacity;
+    ULONGLONG     generation;
 };
 
 RateTable *rates_create(const MonoClock *clock)
@@ -123,6 +125,14 @@ BOOL rates_update(RateTable *table, ProcessRow *rows, size_t count)
         return FALSE;
     }
 
+    table->generation++;
+    if (table->generation == 0) {
+        for (size_t i = 0; i < table->count; ++i) {
+            table->entries[i].last_seen_gen = 0;
+        }
+        table->generation = 1;
+    }
+
     BOOL ok = TRUE;
     for (size_t i = 0; i < count; ++i) {
         ProcessRow *row = &rows[i];
@@ -137,6 +147,7 @@ BOOL rates_update(RateTable *table, ProcessRow *rows, size_t count)
 
         RateBaseline *base = rates_find(table, row->id);
         if (base != NULL) {
+            base->last_seen_gen = table->generation;
             if (counters_decreased(&base->io, &row->io)) {
                 /* Take a new baseline instead of reporting a negative or wrapped rate. */
                 base->io         = row->io;
@@ -163,12 +174,28 @@ BOOL rates_update(RateTable *table, ProcessRow *rows, size_t count)
             } else {
                 set_row_metrics_unavailable(row, DP_STATUS_WAITING, ERROR_SUCCESS);
             }
-        } else if (rates_append(table, row) != NULL) {
-            set_row_metrics_unavailable(row, DP_STATUS_WAITING, ERROR_SUCCESS);
         } else {
-            set_row_metrics_unavailable(row, DP_STATUS_QUERY_FAILED, ERROR_OUTOFMEMORY);
-            ok = FALSE;
+            RateBaseline *added = rates_append(table, row);
+            if (added != NULL) {
+                added->last_seen_gen = table->generation;
+                set_row_metrics_unavailable(row, DP_STATUS_WAITING, ERROR_SUCCESS);
+            } else {
+                set_row_metrics_unavailable(row, DP_STATUS_QUERY_FAILED, ERROR_OUTOFMEMORY);
+                ok = FALSE;
+            }
         }
     }
+
+    size_t keep = 0;
+    for (size_t i = 0; i < table->count; ++i) {
+        if (table->entries[i].last_seen_gen == table->generation) {
+            if (keep != i) {
+                table->entries[keep] = table->entries[i];
+            }
+            keep++;
+        }
+    }
+    table->count = keep;
+
     return ok;
 }
