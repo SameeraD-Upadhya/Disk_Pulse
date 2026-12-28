@@ -69,6 +69,65 @@ static BOOL disk_list_reserve(DiskList *list, size_t needed)
     return TRUE;
 }
 
+void disk_parse_instance_name(const WCHAR *raw,
+                              BOOL *has_disk_number,
+                              DWORD *disk_number,
+                              WCHAR *letters_buf,
+                              size_t letters_len)
+{
+    if (has_disk_number != NULL) {
+        *has_disk_number = FALSE;
+    }
+    if (disk_number != NULL) {
+        *disk_number = 0;
+    }
+    if (letters_buf != NULL && letters_len > 0) {
+        letters_buf[0] = L'\0';
+    }
+    if (raw == NULL) {
+        return;
+    }
+
+    const WCHAR *p = raw;
+    while (*p == L' ') {
+        ++p;
+    }
+    if (*p < L'0' || *p > L'9') {
+        return;
+    }
+
+    ULONGLONG num = 0;
+    while (*p >= L'0' && *p <= L'9') {
+        num = num * 10 + (ULONGLONG)(*p - L'0');
+        if (num > MAXDWORD) {
+            return;
+        }
+        ++p;
+    }
+
+    if (*p != L'\0' && *p != L' ') {
+        return;
+    }
+
+    if (has_disk_number != NULL) {
+        *has_disk_number = TRUE;
+    }
+    if (disk_number != NULL) {
+        *disk_number = (DWORD)num;
+    }
+
+    while (*p == L' ') {
+        ++p;
+    }
+    if (letters_buf != NULL && letters_len > 0 && *p != L'\0') {
+        StringCchCopyW(letters_buf, letters_len, p);
+        size_t len = wcslen(letters_buf);
+        while (len > 0 && letters_buf[len - 1] == L' ') {
+            letters_buf[--len] = L'\0';
+        }
+    }
+}
+
 static DiskRow *disk_list_find_or_add(DiskList *list,
                                       const WCHAR *instance_name,
                                       BOOL *out_oom)
@@ -94,6 +153,12 @@ static DiskRow *disk_list_find_or_add(DiskList *list,
 
     DiskRow row = {0};
     StringCchCopyW(row.instance_name, 128, instance_name);
+    disk_parse_instance_name(
+        row.instance_name,
+        &row.has_disk_number,
+        &row.disk_number,
+        row.drive_letters,
+        64);
     DpMetric missing = metric_unavailable(DP_STATUS_QUERY_FAILED, (DWORD)PDH_CSTATUS_NO_INSTANCE);
     row.read_bytes_per_sec  = missing;
     row.write_bytes_per_sec = missing;

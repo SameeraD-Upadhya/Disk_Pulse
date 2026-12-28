@@ -15,6 +15,11 @@ typedef struct DiskCollector DiskCollector;
 
 void           disk_list_init(DiskList *list);
 void           disk_list_destroy(DiskList *list);
+void           disk_parse_instance_name(const WCHAR *raw,
+                                        BOOL *has_disk_number,
+                                        DWORD *disk_number,
+                                        WCHAR *letters_buf,
+                                        size_t letters_len);
 DiskCollector *disk_collector_create(DWORD *out_error);
 void           disk_collector_destroy(DiskCollector *collector);
 void           disk_collector_reset(DiskCollector *collector);
