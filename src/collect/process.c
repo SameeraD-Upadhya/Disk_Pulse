@@ -7,30 +7,6 @@
 #include "core/clock.h"
 #include "core/handle.h"
 
-void process_list_init(ProcessList *list)
-{
-    if (list == NULL) {
-        return;
-    }
-    list->rows     = NULL;
-    list->count    = 0;
-    list->capacity = 0;
-}
-
-void process_list_destroy(ProcessList *list)
-{
-    if (list == NULL) {
-        return;
-    }
-    for (size_t i = 0; i < list->count; ++i) {
-        process_row_destroy(&list->rows[i]);
-    }
-    free(list->rows);
-    list->rows     = NULL;
-    list->count    = 0;
-    list->capacity = 0;
-}
-
 static BOOL process_list_reserve(ProcessList *list, size_t needed)
 {
     if (needed <= list->capacity) {

@@ -47,27 +47,6 @@ struct DiskCollector {
     BOOL         primed;
 };
 
-void disk_list_init(DiskList *list)
-{
-    if (list == NULL) {
-        return;
-    }
-    list->rows     = NULL;
-    list->count    = 0;
-    list->capacity = 0;
-}
-
-void disk_list_destroy(DiskList *list)
-{
-    if (list == NULL) {
-        return;
-    }
-    free(list->rows);
-    list->rows     = NULL;
-    list->count    = 0;
-    list->capacity = 0;
-}
-
 static BOOL disk_list_reserve(DiskList *list, size_t needed)
 {
     if (needed <= list->capacity) {

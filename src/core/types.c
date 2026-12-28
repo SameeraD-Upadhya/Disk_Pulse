@@ -42,3 +42,48 @@ void process_row_destroy(ProcessRow *row)
     free(row->image_path);
     row->image_path = NULL;
 }
+
+void process_list_init(ProcessList *list)
+{
+    if (list == NULL) {
+        return;
+    }
+    list->rows     = NULL;
+    list->count    = 0;
+    list->capacity = 0;
+}
+
+void process_list_destroy(ProcessList *list)
+{
+    if (list == NULL) {
+        return;
+    }
+    for (size_t i = 0; i < list->count; ++i) {
+        process_row_destroy(&list->rows[i]);
+    }
+    free(list->rows);
+    list->rows     = NULL;
+    list->count    = 0;
+    list->capacity = 0;
+}
+
+void disk_list_init(DiskList *list)
+{
+    if (list == NULL) {
+        return;
+    }
+    list->rows     = NULL;
+    list->count    = 0;
+    list->capacity = 0;
+}
+
+void disk_list_destroy(DiskList *list)
+{
+    if (list == NULL) {
+        return;
+    }
+    free(list->rows);
+    list->rows     = NULL;
+    list->count    = 0;
+    list->capacity = 0;
+}

@@ -5,16 +5,8 @@
 #include <windows.h>
 #include "core/types.h"
 
-typedef struct DiskList {
-    DiskRow *rows;
-    size_t   count;
-    size_t   capacity;
-} DiskList;
-
 typedef struct DiskCollector DiskCollector;
 
-void           disk_list_init(DiskList *list);
-void           disk_list_destroy(DiskList *list);
 void           disk_parse_instance_name(const WCHAR *raw,
                                         BOOL *has_disk_number,
                                         DWORD *disk_number,

@@ -1,6 +1,7 @@
 #ifndef DISKPULSE_CORE_TYPES_H
 #define DISKPULSE_CORE_TYPES_H
 
+#include <stddef.h>
 #include <windows.h>
 
 typedef enum DpStatus {
@@ -63,10 +64,26 @@ typedef struct DiskRow {
     DpMetric queue_length;
 } DiskRow;
 
+typedef struct ProcessList {
+    ProcessRow *rows;
+    size_t      count;
+    size_t      capacity;
+} ProcessList;
+
+typedef struct DiskList {
+    DiskRow *rows;
+    size_t   count;
+    size_t   capacity;
+} DiskList;
+
 DpMetric metric_ok(double value);
 DpMetric metric_unavailable(DpStatus status, DWORD error);
 BOOL     metric_read(const DpMetric *metric, double *out_value);
 BOOL     process_id_equal(ProcessId a, ProcessId b);
 void     process_row_destroy(ProcessRow *row);
+void     process_list_init(ProcessList *list);
+void     process_list_destroy(ProcessList *list);
+void     disk_list_init(DiskList *list);
+void     disk_list_destroy(DiskList *list);
 
 #endif
