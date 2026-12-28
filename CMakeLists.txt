@@ -30,6 +30,7 @@ add_executable(DiskPulse WIN32
     src/core/types.c
     src/collect/disk.c
     src/collect/process.c
+    src/collect/self_mon.c
     src/ui/chart.c
     src/ui/details_pane.c
     src/ui/disk_panel.c
@@ -43,10 +44,28 @@ target_include_directories(DiskPulse PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
 
+target_compile_definitions(DiskPulse PRIVATE
+    UNICODE
+    _UNICODE
+    _WIN32_WINNT=0x0A00
+    $<$<CONFIG:Release>:NDEBUG>
+)
+
+target_compile_options(DiskPulse PRIVATE
+    -std=c17
+    -Wall
+    -Wextra
+    -Wpedantic
+    -Werror
+    -municode
+    $<$<CONFIG:Release>:-O2>
+)
+
 target_link_libraries(DiskPulse PRIVATE
     comctl32
     gdi32
     pdh
+    psapi
     shell32
     ole32
     uuid
@@ -68,21 +87,6 @@ add_custom_command(
 )
 add_custom_target(DiskPulseManifest DEPENDS "${DISKPULSE_MANIFEST_OBJ}")
 add_dependencies(DiskPulse DiskPulseManifest)
-
-target_compile_definitions(DiskPulse PRIVATE
-    UNICODE
-    _UNICODE
-    _WIN32_WINNT=0x0A00
-)
-
-target_compile_options(DiskPulse PRIVATE
-    -std=c17
-    -Wall
-    -Wextra
-    -Wpedantic
-    -Werror
-    -municode
-)
 
 target_link_options(DiskPulse PRIVATE
     "-B${DISKPULSE_MANIFEST_DIR}"

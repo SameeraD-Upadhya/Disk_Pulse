@@ -5,6 +5,7 @@
 #include <strsafe.h>
 #include "collect/disk.h"
 #include "collect/process.h"
+#include "collect/self_mon.h"
 #include "core/clock.h"
 #include "core/handle.h"
 #include "core/rates.h"
@@ -41,6 +42,7 @@ struct Sampler {
     MonoClock      clock;
     RateTable     *rates;
     DiskCollector *disk_collector;
+    SelfMonitor    self_mon;
 };
 
 static size_t compute_ring_capacity(UINT retention_min, UINT interval_sec)
@@ -96,6 +98,7 @@ static void collect_one_sample(Sampler *s, BOOL do_rebaseline, BOOL mark_gap, UI
         if (s->disk_collector != NULL) {
             disk_collector_reset(s->disk_collector);
         }
+        self_monitor_reset(&s->self_mon);
     }
 
     LONGLONG start_qpc = clock_now();
@@ -141,6 +144,7 @@ static void collect_one_sample(Sampler *s, BOOL do_rebaseline, BOOL mark_gap, UI
     LONGLONG end_qpc = clock_now();
     snap->collection_sec = clock_elapsed_seconds(&s->clock, start_qpc, end_qpc);
     snap->elapsed_sec    = (double)interval_sec;
+    self_monitor_collect(&s->self_mon, &s->clock, snap->collection_sec, &snap->self);
 
     Snapshot *compact = snapshot_clone_compact(snap, DP_MAX_HISTORY_PROCESS_ROWS);
 
@@ -251,6 +255,7 @@ Sampler *sampler_create(HWND notify_hwnd, UINT notify_msg)
     if (!clock_init(&s->clock)) {
         goto fail;
     }
+    self_monitor_init(&s->self_mon);
     s->rates = rates_create(&s->clock);
     if (s->rates == NULL) {
         goto fail;

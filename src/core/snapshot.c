@@ -102,6 +102,7 @@ static Snapshot *snapshot_clone_impl(const Snapshot *src, BOOL compact, size_t m
     dst->mono_qpc              = src->mono_qpc;
     dst->elapsed_sec           = src->elapsed_sec;
     dst->collection_sec        = src->collection_sec;
+    dst->self                  = src->self;
     dst->dropped_display_count = src->dropped_display_count;
     dst->total_process_count   = (src->total_process_count > 0)
                                      ? src->total_process_count

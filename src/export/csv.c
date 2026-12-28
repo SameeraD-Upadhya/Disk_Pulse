@@ -299,7 +299,7 @@ static BOOL build_csv_buffer(Snapshot *const *snaps, size_t snap_count, ByteBuf 
         "name_or_instance,pid,status,read_bytes_per_sec,write_bytes_per_sec,"
         "read_ops_per_sec,write_ops_per_sec,read_latency_sec,write_latency_sec,queue_length\r\n");
 
-    char ts[40];
+    char ts[64];
     char num[64];
 
     for (size_t i = 0; i < snap_count; ++i) {

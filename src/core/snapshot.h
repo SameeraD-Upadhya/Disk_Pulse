@@ -14,6 +14,7 @@ typedef struct Snapshot {
     double      collection_sec;
     ProcessList processes;
     DiskList    disks;
+    SelfMetrics self;
     ULONGLONG   dropped_display_count;
     BOOL        truncated;
     size_t      total_process_count;

@@ -76,6 +76,14 @@ typedef struct DiskList {
     size_t   capacity;
 } DiskList;
 
+typedef struct SelfMetrics {
+    DpMetric cpu_pct;
+    DpMetric working_set_bytes;
+    DpMetric private_bytes;
+    DpMetric io_bytes_per_sec;
+    DpMetric sampling_delay_ms;
+} SelfMetrics;
+
 DpMetric metric_ok(double value);
 DpMetric metric_unavailable(DpStatus status, DWORD error);
 BOOL     metric_read(const DpMetric *metric, double *out_value);

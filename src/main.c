@@ -12,6 +12,7 @@
 #include "ui/chart.h"
 #include "ui/details_pane.h"
 #include "ui/disk_panel.h"
+#include "ui/format.h"
 #include "ui/process_list.h"
 #include "version.h"
 
@@ -45,6 +46,7 @@ typedef struct MainWindowState {
     HWND            process_label;
     ProcessListView list_view;
     DetailsPane     details_pane;
+    HWND            overhead_strip;
     HWND            status_bar;
     UINT            dpi;
     HFONT           ui_font;
@@ -248,6 +250,35 @@ static void update_status_and_menus(HWND hwnd, MainWindowState *state)
 
     disk_panel_set_pdh_status(&state->disk_panel, st.pdh_available, st.pdh_error);
 
+    if (state->overhead_strip != NULL) {
+        if (st.overload_paused && st.error_msg[0] != L'\0') {
+            SetWindowTextW(state->overhead_strip, st.error_msg);
+        } else if (state->current_snap != NULL) {
+            const SelfMetrics *sm = &state->current_snap->self;
+            WCHAR cpu[32], ws[48], priv[48], io[48], delay[32], line[256];
+            double v = 0.0;
+            if (metric_read(&sm->cpu_pct, &v)) { StringCchPrintfW(cpu, 32, L"%.2f%%", v); } else { StringCchCopyW(cpu, 32, L"Waiting"); }
+            if (metric_read(&sm->working_set_bytes, &v)) { StringCchPrintfW(ws, 48, L"%.1f MB", v / (1024.0 * 1024.0)); } else { StringCchCopyW(ws, 48, L"unavailable"); }
+            if (metric_read(&sm->private_bytes, &v)) { StringCchPrintfW(priv, 48, L"%.1f MB", v / (1024.0 * 1024.0)); } else { StringCchCopyW(priv, 48, L"unavailable"); }
+            if (metric_read(&sm->io_bytes_per_sec, &v)) { format_byte_rate(v, io, 48); } else { StringCchCopyW(io, 48, L"Waiting"); }
+            if (metric_read(&sm->sampling_delay_ms, &v)) { StringCchPrintfW(delay, 32, L"%.1f ms", v); } else { StringCchCopyW(delay, 32, L"unavailable"); }
+            StringCchPrintfW(line, 256, L"Self: CPU %s  |  WS %s  |  Private %s  |  Own I/O %s  |  Sampling delay %s", cpu, ws, priv, io, delay);
+            SetWindowTextW(state->overhead_strip, line);
+        } else {
+            SetWindowTextW(state->overhead_strip, L"Self: CPU --  |  WS --  |  Private --  |  Own I/O --  |  Sampling delay --");
+        }
+    }
+
+    if (state->process_label != NULL) {
+        if (st.state == STATE_IDLE) {
+            SetWindowTextW(state->process_label, L"Process-accounted I/O — Idle (press Start / F9 to begin monitoring)");
+        } else if (state->current_snap != NULL && state->list_view.visible_count == 0) {
+            SetWindowTextW(state->process_label, L"Process-accounted I/O — No processes match the current filter");
+        } else {
+            SetWindowTextW(state->process_label, L"Process-accounted I/O (includes cached, network, and device I/O; separate from physical-disk activity)");
+        }
+    }
+
     if (state->status_bar != NULL) {
         WCHAR buf[256];
         if (st.overload_paused) {
@@ -310,7 +341,7 @@ static void apply_dpi(MainWindowState *state, UINT dpi)
         state->notice_label, state->btn_start, state->btn_pause, state->btn_stop,
         state->combo_view, state->lbl_filter, state->edit_filter,
         state->chk_hide, state->lbl_hidden, state->lbl_range, state->combo_range,
-        state->process_label
+        state->process_label, state->overhead_strip
     };
     if (use_font != NULL) {
         for (size_t i = 0; i < sizeof(controls) / sizeof(controls[0]); ++i) {
@@ -345,6 +376,17 @@ static void layout_main_window(MainWindowState *state, int width, int height)
         sb_h = sb_rc.bottom - sb_rc.top;
         update_status_bar_parts(state->status_bar, width, dpi);
     }
+    int ov_h = (int)scale_for_dpi(20, dpi);
+    int bottom_chrome = sb_h + ov_h;
+    if (state->overhead_strip != NULL) {
+        MoveWindow(
+            state->overhead_strip,
+            pad,
+            (height > bottom_chrome) ? (height - bottom_chrome) : 0,
+            (width > pad * 2) ? (width - pad * 2) : 0,
+            ov_h,
+            TRUE);
+    }
 
     int y = 0;
     if (state->notice_label != NULL) {
@@ -375,7 +417,7 @@ static void layout_main_window(MainWindowState *state, int width, int height)
     }
     y += bar_h + (int)scale_for_dpi(7, dpi);
 
-    int usable_h = (height - sb_h > y) ? (height - sb_h - y) : 0;
+    int usable_h = (height - bottom_chrome > y) ? (height - bottom_chrome - y) : 0;
     int top_h = (usable_h * 34) / 100;
     int min_top = (int)scale_for_dpi(150, dpi);
     if (top_h < min_top) {
@@ -395,7 +437,7 @@ static void layout_main_window(MainWindowState *state, int width, int height)
     }
 
     int bot_y = y + top_h + pad;
-    int bot_h = (height - sb_h > bot_y) ? (height - sb_h - bot_y) : 0;
+    int bot_h = (height - bottom_chrome > bot_y) ? (height - bottom_chrome - bot_y) : 0;
     int det_h = (bot_h * 34) / 100;
     int min_det = (int)scale_for_dpi(130, dpi);
     if (det_h < min_det) {
@@ -560,6 +602,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return -1;
         }
 
+        state->overhead_strip = CreateWindowExW(
+            0, L"STATIC",
+            L"Self: CPU --  |  WS --  |  Private --  |  Own I/O --  |  Sampling delay --",
+            WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS,
+            0, 0, 0, 0, hwnd, (HMENU)(INT_PTR)IDC_OVERHEAD_STRIP, cs->hInstance, NULL);
+
         state->status_bar = CreateWindowExW(
             0, STATUSCLASSNAMEW, L"",
             WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
@@ -638,6 +686,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
         }
         return 0;
+    case WM_POWERBROADCAST:
+        if (state != NULL && state->sampler != NULL &&
+            (wp == PBT_APMSUSPEND || wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND)) {
+            sampler_request_rebaseline(state->sampler);
+        }
+        return TRUE;
     case WM_NOTIFY:
         if (state != NULL) {
             const NMHDR *nmhdr = (const NMHDR *)lp;
@@ -826,6 +880,8 @@ int WINAPI wWinMain(HINSTANCE instance,
     wc.style         = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc   = main_wnd_proc;
     wc.hInstance     = instance;
+    wc.hIcon         = LoadIconW(instance, MAKEINTRESOURCEW(IDI_APP_ICON));
+    wc.hIconSm       = LoadIconW(instance, MAKEINTRESOURCEW(IDI_APP_ICON));
     wc.hCursor       = LoadCursorW(NULL, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     wc.lpszMenuName  = MAKEINTRESOURCEW(IDR_MAIN_MENU);

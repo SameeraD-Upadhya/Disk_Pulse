@@ -1,6 +1,7 @@
 #ifndef DISKPULSE_RESOURCE_H
 #define DISKPULSE_RESOURCE_H
 
+#define IDI_APP_ICON          100
 #define IDR_MAIN_MENU         101
 #define IDD_ABOUT             102
 #define IDR_MAIN_ACCEL        103
@@ -40,5 +41,6 @@
 #define IDC_DISK_CHART        2018
 #define IDC_DETAILS_INFO      2019
 #define IDC_DETAILS_CHART     2020
+#define IDC_OVERHEAD_STRIP    2021
 
 #endif
