@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <strsafe.h>
 #include "collect/process.h"
+#include "core/clock.h"
+#include "core/rates.h"
 #include "resource.h"
 #include "ui/process_list.h"
 #include "version.h"
@@ -10,13 +12,17 @@
 #define WIDE_HELPER(s) L##s
 #define WIDE(s)        WIDE_HELPER(s)
 
-static const WCHAR MAIN_WINDOW_CLASS[] = L"DiskPulseMainWindow";
-static const LONG  MIN_WIDTH_96DPI     = 640;
-static const LONG  MIN_HEIGHT_96DPI    = 420;
+static const WCHAR    MAIN_WINDOW_CLASS[] = L"DiskPulseMainWindow";
+static const LONG     MIN_WIDTH_96DPI     = 640;
+static const LONG     MIN_HEIGHT_96DPI    = 420;
+static const UINT_PTR IDT_REFRESH_TIMER   = 1;
+static const UINT     REFRESH_INTERVAL_MS = 2000;
 
 typedef struct MainWindowState {
     ProcessList     processes;
     ProcessListView list_view;
+    MonoClock       clock;
+    RateTable      *rates;
     UINT            dpi;
     HFONT           ui_font;
 } MainWindowState;
@@ -55,18 +61,19 @@ static void apply_dpi(MainWindowState *state, UINT dpi)
     state->dpi = dpi;
 }
 
-static void refresh_processes(HWND hwnd, MainWindowState *state)
+static void refresh_processes(HWND hwnd, MainWindowState *state, BOOL show_errors)
 {
     ProcessList fresh;
     process_list_init(&fresh);
 
     DWORD err = ERROR_SUCCESS;
     if (collect_processes(&fresh, &err)) {
+        rates_update(state->rates, fresh.rows, fresh.count);
         process_list_view_set_data(&state->list_view, NULL);
         process_list_destroy(&state->processes);
         state->processes = fresh;
         process_list_view_set_data(&state->list_view, &state->processes);
-    } else {
+    } else if (show_errors) {
         WCHAR text[128];
         StringCchPrintfW(
             text,
@@ -108,6 +115,14 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         process_list_init(&state->processes);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)state);
 
+        if (!clock_init(&state->clock)) {
+            return -1;
+        }
+        state->rates = rates_create(&state->clock);
+        if (state->rates == NULL) {
+            return -1;
+        }
+
         if (!process_list_view_create(&state->list_view, hwnd, cs->hInstance, IDC_PROCESS_LIST)) {
             return -1;
         }
@@ -118,7 +133,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         apply_dpi(state, dpi);
 
-        refresh_processes(hwnd, state);
+        refresh_processes(hwnd, state, TRUE);
+        SetTimer(hwnd, IDT_REFRESH_TIMER, REFRESH_INTERVAL_MS, NULL);
 
         RECT rc = {0};
         GetClientRect(hwnd, &rc);
@@ -160,6 +176,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
         return DefWindowProcW(hwnd, msg, wp, lp);
+    case WM_TIMER:
+        if (wp == IDT_REFRESH_TIMER && state != NULL) {
+            refresh_processes(hwnd, state, FALSE);
+            return 0;
+        }
+        return DefWindowProcW(hwnd, msg, wp, lp);
     case WM_COMMAND:
         switch (LOWORD(wp)) {
         case IDM_FILE_EXIT:
@@ -167,7 +189,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         case IDM_VIEW_REFRESH:
             if (state != NULL) {
-                refresh_processes(hwnd, state);
+                refresh_processes(hwnd, state, TRUE);
             }
             return 0;
         case IDM_HELP_ABOUT:
@@ -180,10 +202,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
     case WM_DESTROY:
+        KillTimer(hwnd, IDT_REFRESH_TIMER);
         PostQuitMessage(0);
         return 0;
     case WM_NCDESTROY:
         if (state != NULL) {
+            rates_destroy(state->rates);
+            state->rates = NULL;
             process_list_destroy(&state->processes);
             if (state->ui_font != NULL) {
                 DeleteObject(state->ui_font);
