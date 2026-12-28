@@ -51,11 +51,24 @@ static BOOL process_list_reserve(ProcessList *list, size_t needed)
     return TRUE;
 }
 
+static DpStatus map_process_error(DWORD pid, DWORD err)
+{
+    if (err == ERROR_ACCESS_DENIED) {
+        return DP_STATUS_ACCESS_DENIED;
+    }
+    if (err == ERROR_INVALID_PARAMETER) {
+        /* PID 0 (System Idle Process) cannot be opened from user mode. */
+        return (pid == 0) ? DP_STATUS_ACCESS_DENIED : DP_STATUS_EXITED;
+    }
+    return DP_STATUS_QUERY_FAILED;
+}
+
 BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
 {
     BOOL        ok   = FALSE;
     DWORD       err  = ERROR_SUCCESS;
     HANDLE      snap = INVALID_HANDLE_VALUE;
+    HANDLE      proc = NULL;
     ProcessList tmp;
 
     process_list_init(&tmp);
@@ -94,6 +107,15 @@ BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
         row.status = DP_STATUS_OK;
         row.error  = ERROR_SUCCESS;
 
+        proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+        if (proc == NULL) {
+            DWORD open_err = GetLastError();
+            row.status = map_process_error(pe.th32ProcessID, open_err);
+            row.error  = open_err;
+        } else {
+            handle_close(&proc);
+        }
+
         tmp.rows[tmp.count++] = row;
     } while (Process32NextW(snap, &pe));
 
@@ -109,6 +131,7 @@ BOOL collect_processes(ProcessList *out_list, DWORD *out_error)
     ok = TRUE;
 
 cleanup:
+    handle_close(&proc);
     handle_close(&snap);
     process_list_destroy(&tmp);
     if (!ok && out_error != NULL) {
